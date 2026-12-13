@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Compare-match / overflow flags on the 16-bit timers** are single flags again (`OCFnA/B/C`, `TOVn`), as on the hardware, instead of a queue of pending matches that could be drained one per peripheral update.
 - **Speaker 2 was read from the wrong pin** — GPIO audio for the right channel watched PB5 (the blue RGB LED on the Arduboy) instead of PC7. High-volume/bridge mode (`ArduboyTones::volumeMode(VOLUME_ALWAYS_HIGH)`, `TONE_HIGH_VOLUME`) is now audible, LED activity no longer leaks into the audio, and the pin is only sampled on the ATmega32u4.
 - **Timer3 `TCNT3H`/`TCNT3L` addresses were swapped** (`TCNT3L` is 0x94, `TCNT3H` is 0x95); Timer1 was already correct.
+- **`delay()` / `millis()` ran about 10× too fast** — The 8-bit timer fix also corrects the Arduino time base kept by Timer0. Boot logos, splash screens and other timed waits now last as long as on hardware: the Arduboy2 boot logo scrolls in ~1.1 s and holds ~0.75 s, where it used to be gone in 0.15 s. Games therefore reach their title screens and start their sound later than in 0.8.1; this is the correct timing.
 
 - Compare-match and overflow math handles a counter above TOP (e.g. OCRnA lowered while running): it counts to MAX and wraps, instead of underflowing.
 - Prescaler changes flush elapsed ticks first; writing TCNT resyncs the timer; Timer4 uses closed-form counting.
