@@ -2,6 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_abemu_free: (a: number, b: number) => void;
+export const abemu_clearEepromDirty: (a: number) => void;
 export const abemu_cpuType: (a: number) => number;
 export const abemu_eepromDirty: (a: number) => number;
 export const abemu_frame: (a: number) => [number, number];
