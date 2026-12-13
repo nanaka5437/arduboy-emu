@@ -8,6 +8,8 @@
 //! Handles overflow and compare-match A/B interrupts.
 
 /// Memory-mapped register addresses for a 16-bit timer instance.
+use super::counter;
+
 #[derive(Debug, Clone)]
 pub struct Timer16Addrs {
     pub tifr: u16,
@@ -328,44 +330,28 @@ impl Timer16 {
                 self.tcnt = total as u16;
             }
         } else {
-            // Non-CTC modes: wrap at self.top + 1 (8/9/10/16-bit)
-            let period = self.top as u32 + 1;
-            let cnt = old_tcnt as u32 + interval;
-            if cnt >= period {
+            // Non-CTC modes: wrap at TOP (8/9/10/16-bit), or at 0xFFFF first
+            // if TOP was lowered below the running count.
+            let top = self.top as u32;
+            let (cnt, wraps) = counter::advance(old_tcnt as u32, interval, top, 0xFFFF);
+            if wraps > 0 {
                 self.tov = 1;
             }
-            self.tcnt = (cnt % period) as u16;
-
-            // Wrap-aware compare match A
-            let target_a = self.ocr_a as u32;
-            if target_a < period {
-                let dist = if target_a > old_tcnt as u32 {
-                    target_a - old_tcnt as u32
-                } else {
-                    period - old_tcnt as u32 + target_a
-                };
-                if interval >= dist {
-                    self.ocf_a = 1;
-                }
+            self.tcnt = cnt as u16;
+            if counter::hits(old_tcnt as u32, interval, top, 0xFFFF, self.ocr_a as u32) > 0 {
+                self.ocf_a = 1;
             }
         }
 
         // Wrap-aware compare match B/C flags (unconditional)
-        let match_period = if self.ctc {
-            self.ocr_a as u32 + 1
+        let match_top = if self.ctc {
+            self.ocr_a as u32
         } else {
-            self.top as u32 + 1
+            self.top as u32
         };
         for (ocr, flag) in [(self.ocr_b as u32, &mut self.ocf_b), (self.ocr_c as u32, &mut self.ocf_c)] {
-            if ocr < match_period {
-                let dist = if ocr > old_tcnt as u32 {
-                    ocr - old_tcnt as u32
-                } else {
-                    match_period - old_tcnt as u32 + ocr
-                };
-                if interval >= dist {
-                    *flag = 1;
-                }
+            if counter::hits(old_tcnt as u32, interval, match_top, 0xFFFF, ocr) > 0 {
+                *flag = 1;
             }
         }
     }

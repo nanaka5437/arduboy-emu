@@ -7,6 +7,8 @@
 //! Reusable for Timer0 (both ATmega32u4 and ATmega328P) and Timer2 (ATmega328P)
 //! by providing appropriate register addresses and interrupt vectors.
 
+use super::counter;
+
 #[derive(Debug, Clone)]
 pub struct Timer8Addrs {
     pub tifr: u16,
@@ -198,24 +200,6 @@ impl Timer8 {
         None
     }
 
-    /// Count how many times `target` (0..=top) is hit while stepping `interval`
-    /// ticks forward from `old_cnt` modulo `period = top + 1`.
-    fn count_matches(old_cnt: u32, interval: u32, period: u32, target: u32) -> u32 {
-        if target >= period || interval == 0 {
-            return 0;
-        }
-        let dist = if target > old_cnt {
-            target - old_cnt
-        } else {
-            period - old_cnt + target
-        };
-        if interval < dist {
-            0
-        } else {
-            1 + (interval - dist) / period
-        }
-    }
-
     /// Advance internal counter, flags, and `self.tick` atomically.
     fn advance(&mut self, tick: u64) {
         if self.prescale == 0 {
@@ -233,10 +217,7 @@ impl Timer8 {
         } else {
             0xFF
         };
-        let period = top + 1;
-        let total_counts = old_cnt + interval;
-        let overflows = total_counts / period;
-        let remainder = total_counts % period;
+        let (remainder, overflows) = counter::advance(old_cnt, interval, top, 0xFF);
 
         if overflows > 0 {
             self.dbg_ovf_count = self.dbg_ovf_count.saturating_add(overflows);
@@ -245,11 +226,11 @@ impl Timer8 {
             }
         }
 
-        let matches_a = Self::count_matches(old_cnt, interval, period, self.ocr0a as u32);
+        let matches_a = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0a as u32);
         if matches_a > 0 {
             self.ocf0a = self.ocf0a.saturating_add(matches_a);
         }
-        let matches_b = Self::count_matches(old_cnt, interval, period, self.ocr0b as u32);
+        let matches_b = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0b as u32);
         if matches_b > 0 {
             self.ocf0b = self.ocf0b.saturating_add(matches_b);
         }

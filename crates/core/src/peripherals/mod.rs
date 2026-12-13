@@ -12,6 +12,7 @@
 //! - [`FxFlash`] — W25Q128 16 MB external SPI flash (Arduboy FX game data)
 
 mod adc;
+mod counter;
 mod eeprom;
 pub mod fx_flash;
 mod pll;
