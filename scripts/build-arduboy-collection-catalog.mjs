@@ -2,11 +2,14 @@
 // Generate a browser-friendly catalog from a local clone of
 // https://github.com/eried/ArduboyCollection.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
-const value = (name) => args[args.indexOf(name) + 1];
+const value = (name) => {
+  const idx = args.indexOf(name);
+  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : undefined;
+};
 const source = value('--source');
 const output = value('--output');
 if (!source || !output) {
@@ -18,6 +21,15 @@ const RAW_BASE = 'https://raw.githubusercontent.com/eried/ArduboyCollection/mast
 const sourceCommit = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const ignoredDirectories = new Set(['.git', '.github', 'docs']);
 const rawUrl = (path) => RAW_BASE + path.split(sep).map(encodeURIComponent).join('/');
+
+function isSafeHttpsUrl(candidate) {
+  if (!candidate) return false;
+  try {
+    return new URL(candidate).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -49,7 +61,7 @@ function parseShortcut(text) {
 const files = await walk(source);
 const byDirectory = new Map();
 for (const file of files) {
-  const directory = file.slice(0, file.lastIndexOf(sep));
+  const directory = dirname(file);
   if (!byDirectory.has(directory)) byDirectory.set(directory, []);
   byDirectory.get(directory).push(file);
 }
@@ -63,7 +75,7 @@ for (const [directory, entries] of byDirectory) {
   if (!category || ignoredDirectories.has(category)) continue;
   const metadata = parseIni(await readFile(ini, 'utf8'));
   const localHex = entries.find((file) => /\.(hex|arduboy)$/i.test(file));
-  const configuredHex = metadata.hex;
+  const configuredHex = isSafeHttpsUrl(metadata.hex) ? metadata.hex : '';
   if (!localHex && !configuredHex) continue;
   const image = entries.find((file) => /\.(png|jpe?g|webp)$/i.test(file));
   const details = entries.find((file) => /\.url$/i.test(file) && !/source\.url$/i.test(file));
@@ -85,7 +97,7 @@ for (const [directory, entries] of byDirectory) {
 }
 
 games.sort((a, b) => a.title.localeCompare(b.title, 'en'));
-await mkdir(output.slice(0, output.lastIndexOf(sep)), { recursive: true });
+await mkdir(dirname(output), { recursive: true });
 await writeFile(output, `${JSON.stringify({
   source: 'https://github.com/eried/ArduboyCollection',
   sourceCommit,

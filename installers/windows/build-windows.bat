@@ -20,8 +20,10 @@ rem Try common install locations
 set "CARGO=%USERPROFILE%\.cargo\bin\cargo.exe"
 if exist "%CARGO%" goto cargo_ok
 
-set "CARGO=%CARGO_HOME%\bin\cargo.exe"
-if exist "%CARGO%" goto cargo_ok
+if defined CARGO_HOME (
+    set "CARGO=%CARGO_HOME%\bin\cargo.exe"
+    if exist "%CARGO_HOME%\bin\cargo.exe" goto cargo_ok
+)
 
 set "CARGO=%LOCALAPPDATA%\Programs\Rust\bin\cargo.exe"
 if exist "%CARGO%" goto cargo_ok
@@ -70,11 +72,11 @@ if exist "%ISCC%" goto iscc_found
 set "ISCC=C:\Program Files\Inno Setup 6\ISCC.exe"
 if exist "%ISCC%" goto iscc_found
 
-echo WARNING: Inno Setup 6 not found. Skipping installer creation.
-echo          Install from https://jrsoftware.org/isinfo.php
+echo ERROR: Inno Setup 6 not found. Cannot create installer.
+echo        Install from https://jrsoftware.org/isinfo.php
 echo.
 echo Binary is ready at: target\release\arduboy-emu.exe
-exit /b 0
+exit /b 1
 
 :iscc_found
 echo      ISCC: %ISCC%

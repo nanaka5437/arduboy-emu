@@ -9,7 +9,7 @@
   <Package Name="Arduboy Emulator"
            Version="0.8.1"
            Manufacturer="arduboy-emu"
-           UpgradeCode="B8A3F2E1-4D5C-6E7F-8A9B-0C1D2E3F4A5B"
+           UpgradeCode="EC22B35C-9B85-4F1C-BFDC-5EDE17AC80DC"
            Scope="perUser"
            InstallerVersion="500">
 
@@ -38,27 +38,27 @@
   <!-- Main application files -->
   <Fragment>
     <ComponentGroup Id="AppComponents" Directory="INSTALLFOLDER">
-      <Component Id="MainExecutable" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567890">
+      <Component Id="MainExecutable" Guid="*">
         <File Id="ArduboyEmuExe"
               Source="..\..\target\release\arduboy-emu.exe"
               KeyPath="yes" />
       </Component>
-      <Component Id="LicenseMIT" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567891">
+      <Component Id="LicenseMIT" Guid="*">
         <File Id="LicenseMITFile"
               Source="..\..\LICENSE-MIT"
               KeyPath="yes" />
       </Component>
-      <Component Id="LicenseApache" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567892">
+      <Component Id="LicenseApache" Guid="*">
         <File Id="LicenseApacheFile"
               Source="..\..\LICENSE-APACHE"
               KeyPath="yes" />
       </Component>
-      <Component Id="ReadmeFile" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567893">
+      <Component Id="ReadmeFile" Guid="*">
         <File Id="ReadmeMdFile"
               Source="..\..\README.md"
               KeyPath="yes" />
       </Component>
-      <Component Id="ChangelogFile" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567894">
+      <Component Id="ChangelogFile" Guid="*">
         <File Id="ChangelogMdFile"
               Source="..\..\CHANGELOG.md"
               KeyPath="yes" />
@@ -69,7 +69,7 @@
   <!-- Shortcuts -->
   <Fragment>
     <ComponentGroup Id="ShortcutComponents">
-      <Component Id="StartMenuShortcut" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567895" Directory="AppMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="*" Directory="AppMenuFolder">
         <Shortcut Id="AppStartMenuShortcut"
                   Name="Arduboy Emulator"
                   Target="[INSTALLFOLDER]arduboy-emu.exe"
@@ -82,7 +82,7 @@
         <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\ArduboyEmu" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
       </Component>
-      <Component Id="DesktopShortcut" Guid="A1B2C3D4-E5F6-7890-ABCD-EF1234567896" Directory="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="*" Directory="DesktopFolder">
         <Shortcut Id="AppDesktopShortcut"
                   Name="Arduboy Emulator"
                   Target="[INSTALLFOLDER]arduboy-emu.exe"
@@ -96,23 +96,23 @@
   <!-- File associations -->
   <Fragment>
     <ComponentGroup Id="FileAssocComponents" Directory="INSTALLFOLDER">
-      <Component Id="AssocArduboy" Guid="A1B2C3D4-E5F6-7890-ABCD-EF12345678A0">
+      <Component Id="AssocArduboy" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\Classes\.arduboy" Type="string" Value="ArduboyEmu.arduboy" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.arduboy" Type="string" Value="Arduboy Game Archive" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.arduboy\DefaultIcon" Type="string" Value="[INSTALLFOLDER]arduboy-emu.exe,0" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.arduboy\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]arduboy-emu.exe&quot; &quot;%1&quot;" KeyPath="yes" />
       </Component>
-      <Component Id="AssocHex" Guid="A1B2C3D4-E5F6-7890-ABCD-EF12345678A1">
+      <Component Id="AssocHex" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\Classes\.hex\OpenWithProgids" Name="ArduboyEmu.hex" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.hex" Type="string" Value="Arduboy HEX ROM" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.hex\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]arduboy-emu.exe&quot; &quot;%1&quot;" KeyPath="yes" />
       </Component>
-      <Component Id="AssocElf" Guid="A1B2C3D4-E5F6-7890-ABCD-EF12345678A2">
+      <Component Id="AssocElf" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\Classes\.elf\OpenWithProgids" Name="ArduboyEmu.elf" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.elf" Type="string" Value="Arduboy ELF Binary" />
         <RegistryValue Root="HKCU" Key="Software\Classes\ArduboyEmu.elf\shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]arduboy-emu.exe&quot; &quot;%1&quot;" KeyPath="yes" />
       </Component>
-      <Component Id="AppRegistration" Guid="A1B2C3D4-E5F6-7890-ABCD-EF12345678A3">
+      <Component Id="AppRegistration" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\Classes\Applications\arduboy-emu.exe\SupportedTypes" Name=".hex" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\Classes\Applications\arduboy-emu.exe\SupportedTypes" Name=".arduboy" Type="string" Value="" />
         <RegistryValue Root="HKCU" Key="Software\Classes\Applications\arduboy-emu.exe\SupportedTypes" Name=".elf" Type="string" Value="" KeyPath="yes" />

@@ -1,18 +1,13 @@
 # Arduboy Emulator — Release Build Workflow
 # Builds Windows (.exe), Linux (.deb/.rpm), and macOS (.pkg/.dmg) packages
 #
-# Trigger: Push a tag like v0.7.2, or run manually from Actions tab
+# Trigger: Push a tag like v0.8.1, or run manually from Actions tab
 name: Build Release Packages
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'Version (e.g. 0.7.2)'
-        required: false
-        default: '0.7.2'
 
 env:
   CARGO_TERM_COLOR: always
@@ -64,7 +59,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev \
-            libxrandr-dev libxi-dev libudev-dev rpm
+            libxrandr-dev libxi-dev libudev-dev pkg-config rpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
