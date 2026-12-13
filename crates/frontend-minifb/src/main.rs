@@ -85,8 +85,9 @@ impl Iterator for HybridAudioSource {
     fn next(&mut self) -> Option<f32> {
         // Try to drain from sample-accurate ring buffer first
         if let Ok(mut ring) = self.ring.try_lock() {
-            if !ring.is_empty() {
-                return ring.pop_front();
+            if let Some(sample) = ring.pop_front() {
+                self.left_next = !self.left_next;
+                return Some(sample);
             }
         }
         // Fallback: synthesize square wave from timer frequencies
@@ -493,8 +494,9 @@ fn load_game_file(
 }
 
 fn auto_find_fx(hex_path: &str) -> Option<Vec<u8>> {
-    let bin = hex_path.replace(".hex", ".bin").replace(".HEX", ".bin");
-    if bin != hex_path && std::path::Path::new(&bin).exists() {
+    let rom = std::path::Path::new(hex_path);
+    let bin = rom.with_extension("bin");
+    if bin != rom && bin.exists() {
         return fs::read(&bin).ok();
     }
     let dir = std::path::Path::new(hex_path)
@@ -600,12 +602,20 @@ fn switch_game(
     }
     let game = load_game_file(path, None, debug)?;
 
-    // Auto-detect CPU type for the new game
-    let mut tmp = vec![0u8; 32768];
-    let detected = if arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp).is_ok() {
-        detect_cpu_type(&tmp)
+    // Auto-detect CPU type for the new game (supports both .elf and .hex/.arduboy)
+    let detected = if let Some(ref elf_bytes) = game.elf_data {
+        if let Ok(elf) = arduboy_core::elf::parse_elf(elf_bytes) {
+            detect_cpu_type(&elf.flash)
+        } else {
+            arduboy.cpu_type
+        }
     } else {
-        arduboy.cpu_type
+        let mut tmp = vec![0u8; 32768];
+        if arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp).is_ok() {
+            detect_cpu_type(&tmp)
+        } else {
+            arduboy.cpu_type
+        }
     };
 
     // If CPU type changed, reinitialize Arduboy entirely
@@ -622,9 +632,15 @@ fn switch_game(
         arduboy.reset();
     }
 
-    arduboy
-        .load_hex(&game.hex_str)
-        .map_err(|e| format!("HEX parse: {}", e))?;
+    if let Some(ref elf_bytes) = game.elf_data {
+        arduboy
+            .load_elf(elf_bytes)
+            .map_err(|e| format!("ELF parse: {}", e))?;
+    } else {
+        arduboy
+            .load_hex(&game.hex_str)
+            .map_err(|e| format!("HEX parse: {}", e))?;
+    }
     load_game_fx(arduboy, &game, debug);
     let new_eep = eeprom_path(&game.hex_path);
     if !no_save {
@@ -745,15 +761,27 @@ fn main() {
     let cpu_type = if let Some(ct) = cpu_override {
         ct
     } else {
-        let mut tmp = vec![0u8; 32768];
-        if arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp).is_ok() {
-            let detected = detect_cpu_type(&tmp);
-            if debug {
-                eprintln!("CPU auto-detected: {:?}", detected);
+        if let Some(ref elf_bytes) = game.elf_data {
+            if let Ok(elf) = arduboy_core::elf::parse_elf(elf_bytes) {
+                let detected = detect_cpu_type(&elf.flash);
+                if debug {
+                    eprintln!("CPU auto-detected (ELF): {:?}", detected);
+                }
+                detected
+            } else {
+                CpuType::Atmega32u4
             }
-            detected
         } else {
-            CpuType::Atmega32u4
+            let mut tmp = vec![0u8; 32768];
+            if arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp).is_ok() {
+                let detected = detect_cpu_type(&tmp);
+                if debug {
+                    eprintln!("CPU auto-detected: {:?}", detected);
+                }
+                detected
+            } else {
+                CpuType::Atmega32u4
+            }
         }
     };
 
@@ -1165,13 +1193,22 @@ fn run_gui(
             } else {
                 (scaled_w, scaled_h)
             };
-            let opts = WindowOptions {
+            let mut opts = WindowOptions {
                 scale: Scale::X1,
                 scale_mode: ScaleMode::UpperLeft,
                 resize: true,
                 ..Default::default()
             };
-            window = Window::new(&title_base, ww, wh, opts).expect("window");
+            if fullscreen {
+                opts.borderless = true;
+            }
+            match Window::new(&title_base, ww, wh, opts) {
+                Ok(w) => window = w,
+                Err(e) => {
+                    eprintln!("Window recreation error: {}", e);
+                    portrait = !portrait;
+                }
+            }
             if fps_unlimited {
                 window.set_target_fps(0);
             } else {
@@ -1236,13 +1273,19 @@ fn run_gui(
             match load_game_file(&cur_hex_path, None, debug) {
                 Ok(game) => {
                     arduboy.reset();
-                    if let Err(e) = arduboy.load_hex(&game.hex_str) {
+                    let load_res = if let Some(ref elf_bytes) = game.elf_data {
+                        arduboy.load_elf(elf_bytes).map(|_| ())
+                    } else {
+                        arduboy.load_hex(&game.hex_str).map(|_| ())
+                    };
+                    if let Err(e) = load_res {
                         eprintln!("Reload error: {}", e);
                     } else {
                         load_game_fx(arduboy, &game, debug);
                         if !no_save {
                             load_eeprom(arduboy, &eep_path, debug);
                         }
+                        rewind.clear();
                         frame_count = 0;
                         eprintln!("Reloaded: {}", cur_hex_path);
                     }
@@ -1282,6 +1325,7 @@ fn run_gui(
                     state_path = arduboy_core::savestate::state_path(&cur_hex_path);
                     title_base = make_title(&title);
                     game_index = next_idx;
+                    rewind.clear();
                     frame_count = 0;
                     window.set_title(&title_base);
                     let name = std::path::Path::new(&path)
@@ -1310,6 +1354,7 @@ fn run_gui(
                     state_path = arduboy_core::savestate::state_path(&cur_hex_path);
                     title_base = make_title(&title);
                     game_index = prev_idx;
+                    rewind.clear();
                     frame_count = 0;
                     window.set_title(&title_base);
                     let name = std::path::Path::new(&path)
@@ -1839,6 +1884,7 @@ fn run_gui(
     // Final EEPROM save
     if !no_save && arduboy.eeprom_dirty {
         save_eeprom(arduboy, &eep_path, debug);
+        arduboy.eeprom_dirty = false;
     }
 
     if debug {
@@ -1894,8 +1940,9 @@ fn run_step_mode(args: &[String], arduboy: &mut Arduboy) {
         let mut line = String::new();
         print!("dbg> ");
         let _ = std::io::stdout().flush();
-        if stdin.read_line(&mut line).is_err() {
-            break;
+        match stdin.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
         }
         let parts: Vec<&str> = line.trim().split_whitespace().collect();
         if parts.is_empty() {
@@ -2181,23 +2228,35 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
                 &arduboy.mem.flash,
                 &mut arduboy.mem.data,
             )
-            .expect("GDB packet error");
+        ;
+        let action = match action {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("GDB connection closed: {}", e);
+                break;
+            }
+        };
 
         match action {
             GdbAction::Continue => {
-                // Run until breakpoint or GDB interrupt
+                // Run until breakpoint or GDB interrupt; execute at least one instruction
+                // so continuing from a breakpoint actually advances past it.
                 session.set_nonblocking(true).ok();
+                let mut first = true;
                 loop {
-                    // Check GDB breakpoints
-                    let pc_word = arduboy.cpu.pc;
-                    if session.breakpoints.iter().any(|&bp| pc_word == bp as u16) {
-                        break;
-                    }
+                    if !first {
+                        // Check GDB breakpoints
+                        let pc_word = arduboy.cpu.pc;
+                        if session.breakpoints.iter().any(|&bp| pc_word == bp as u16) {
+                            break;
+                        }
 
-                    // Check emulator breakpoints
-                    if !arduboy.breakpoints.is_empty() && arduboy.breakpoints.contains(&pc_word) {
-                        break;
+                        // Check emulator breakpoints
+                        if !arduboy.breakpoints.is_empty() && arduboy.breakpoints.contains(&pc_word) {
+                            break;
+                        }
                     }
+                    first = false;
 
                     // Check watchpoint hits
                     if arduboy.debugger.watch_hit.is_some() {
@@ -2233,12 +2292,18 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
                         );
                     }
                 }
-                session.send_stop_reply().expect("GDB send error");
+                if let Err(e) = session.send_stop_reply() {
+                    eprintln!("GDB send error: {}", e);
+                    break;
+                }
             }
 
             GdbAction::Step => {
                 arduboy.step_one();
-                session.send_stop_reply().expect("GDB send error");
+                if let Err(e) = session.send_stop_reply() {
+                    eprintln!("GDB send error: {}", e);
+                    break;
+                }
             }
 
             GdbAction::Disconnect => {
