@@ -9,13 +9,13 @@
 //! the tricky carry-chain behavior of SBC/SBCI/CPC where the Z flag is
 //! only cleared (never set) to support multi-byte comparisons.
 
-use crate::memory::{Memory, FLASH_SIZE};
+use crate::memory::Memory;
+use crate::opcodes::Instruction;
+use crate::{Arduboy, FLASH_SIZE, SPH_ADDR, SPL_ADDR, SREG_ADDR};
+use crate::{SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z};
 
 /// 14-bit program counter mask for 32 KB flash (16,384 words).
 pub const PC_MASK: u16 = (FLASH_SIZE / 2 - 1) as u16;
-use crate::opcodes::Instruction;
-use crate::{Arduboy, SPH_ADDR, SPL_ADDR, SREG_ADDR};
-use crate::{SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z};
 
 /// CPU state for ATmega32u4.
 ///
