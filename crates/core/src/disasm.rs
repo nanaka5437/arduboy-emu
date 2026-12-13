@@ -78,16 +78,16 @@ pub fn disassemble(inst: Instruction, pc: u16) -> String {
         Instruction::Swap { d } => format!("SWAP R{}", d),
         Instruction::Bst { d, b } => format!("BST R{}, {}", d, b),
         Instruction::Bld { d, b } => format!("BLD R{}, {}", d, b),
-        Instruction::Sbi { a, b } => format!("SBI 0x{:02X}, {}", a, b),
-        Instruction::Cbi { a, b } => format!("CBI 0x{:02X}, {}", a, b),
+        Instruction::Sbi { a, b } => format!("SBI 0x{:02X}, {}", a.saturating_sub(0x20), b),
+        Instruction::Cbi { a, b } => format!("CBI 0x{:02X}, {}", a.saturating_sub(0x20), b),
         // Branch
         Instruction::Rjmp { k } => {
-            let target = (pc as i32 + 1 + k as i32) as u16;
-            format!("RJMP .{:+} ; 0x{:04X}", k, target * 2)
+            let target = ((pc as i32 + 1 + k as i32) as u16) & crate::cpu::PC_MASK;
+            format!("RJMP .{:+} ; 0x{:04X}", k, (target as u32) * 2)
         }
         Instruction::Rcall { k } => {
-            let target = (pc as i32 + 1 + k as i32) as u16;
-            format!("RCALL .{:+} ; 0x{:04X}", k, target * 2)
+            let target = ((pc as i32 + 1 + k as i32) as u16) & crate::cpu::PC_MASK;
+            format!("RCALL .{:+} ; 0x{:04X}", k, (target as u32) * 2)
         }
         Instruction::Ret => "RET".into(),
         Instruction::Reti => "RETI".into(),
@@ -100,10 +100,10 @@ pub fn disassemble(inst: Instruction, pc: u16) -> String {
         Instruction::Cpse { d, r } => format!("CPSE R{}, R{}", d, r),
         Instruction::Sbrc { r, b } => format!("SBRC R{}, {}", r, b),
         Instruction::Sbrs { r, b } => format!("SBRS R{}, {}", r, b),
-        Instruction::Sbic { a, b } => format!("SBIC 0x{:02X}, {}", a, b),
-        Instruction::Sbis { a, b } => format!("SBIS 0x{:02X}, {}", a, b),
+        Instruction::Sbic { a, b } => format!("SBIC 0x{:02X}, {}", a.saturating_sub(0x20), b),
+        Instruction::Sbis { a, b } => format!("SBIS 0x{:02X}, {}", a.saturating_sub(0x20), b),
         Instruction::Brbs { s, k } => {
-            let target = (pc as i32 + 1 + k as i32) as u16;
+            let target = ((pc as i32 + 1 + k as i32) as u16) & crate::cpu::PC_MASK;
             let name = match s {
                 0 => "BRCS",
                 1 => "BREQ",
@@ -115,10 +115,10 @@ pub fn disassemble(inst: Instruction, pc: u16) -> String {
                 7 => "BRIE",
                 _ => "BRBS",
             };
-            format!("{} .{:+} ; 0x{:04X}", name, k, target * 2)
+            format!("{} .{:+} ; 0x{:04X}", name, k, (target as u32) * 2)
         }
         Instruction::Brbc { s, k } => {
-            let target = (pc as i32 + 1 + k as i32) as u16;
+            let target = ((pc as i32 + 1 + k as i32) as u16) & crate::cpu::PC_MASK;
             let name = match s {
                 0 => "BRCC",
                 1 => "BRNE",
@@ -130,11 +130,11 @@ pub fn disassemble(inst: Instruction, pc: u16) -> String {
                 7 => "BRID",
                 _ => "BRBC",
             };
-            format!("{} .{:+} ; 0x{:04X}", name, k, target * 2)
+            format!("{} .{:+} ; 0x{:04X}", name, k, (target as u32) * 2)
         }
         // I/O
-        Instruction::In { d, a } => format!("IN R{}, 0x{:02X}", d, a),
-        Instruction::Out { a, r } => format!("OUT 0x{:02X}, R{}", a, r),
+        Instruction::In { d, a } => format!("IN R{}, 0x{:02X}", d, a.saturating_sub(0x20)),
+        Instruction::Out { a, r } => format!("OUT 0x{:02X}, R{}", a.saturating_sub(0x20), r),
         // LPM
         Instruction::Lpm0 => "LPM R0, Z".into(),
         Instruction::LpmD { d } => format!("LPM R{}, Z", d),
