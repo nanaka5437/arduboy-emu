@@ -9,15 +9,20 @@
 #    - rpmbuild (for .rpm — install: sudo dnf install rpm-build)
 #
 #  Usage:  ./build-linux.sh [--deb] [--rpm] [--all]
-#  Output: dist/linux/arduboy-emu_0.8.1_amd64.deb
-#          dist/linux/arduboy-emu-0.8.1-1.x86_64.rpm
+#  Output: dist/linux/arduboy-emu_0.8.1_<arch>.deb
+#          dist/linux/arduboy-emu-0.8.1-1.<rpm_arch>.rpm
 # ============================================================
 
 set -euo pipefail
 
 VERSION="0.8.1"
-ARCH="amd64"
-RPM_ARCH="x86_64"
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+    x86_64)  ARCH="amd64"; RPM_ARCH="x86_64" ;;
+    aarch64) ARCH="arm64"; RPM_ARCH="aarch64" ;;
+    armv7l)  ARCH="armhf"; RPM_ARCH="armv7hl" ;;
+    *)       ARCH="$HOST_ARCH"; RPM_ARCH="$HOST_ARCH" ;;
+esac
 APP_NAME="arduboy-emu"
 BIN_NAME="arduboy-emu"
 DESCRIPTION="Cycle-accurate Arduboy/Gamebuino emulator with debug tools"
@@ -28,6 +33,14 @@ LICENSE="MIT"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 DIST_DIR="$PROJECT_ROOT/dist/linux"
+
+DEB_STAGING=""
+RPM_TOPDIR=""
+cleanup() {
+    [ -n "$DEB_STAGING" ] && rm -rf "$DEB_STAGING"
+    [ -n "$RPM_TOPDIR" ] && rm -rf "$RPM_TOPDIR"
+}
+trap cleanup EXIT
 
 BUILD_DEB=false
 BUILD_RPM=false
@@ -56,7 +69,7 @@ fi
 
 echo "==================================="
 echo " Arduboy Emulator v${VERSION}"
-echo " Linux Package Builder"
+echo " Linux Package Builder (${ARCH}/${RPM_ARCH})"
 echo "==================================="
 echo ""
 
@@ -88,10 +101,9 @@ if $BUILD_DEB; then
         echo "         Install: sudo apt install dpkg"
     else
         DEB_NAME="${APP_NAME}_${VERSION}_${ARCH}"
-        # Use /tmp for staging so chmod works on WSL (Windows FS ignores chmod)
-        DEB_STAGING="/tmp/arduboy-deb-staging"
+        # Use mktemp in /tmp for staging so chmod works on WSL and parallel builds stay isolated
+        DEB_STAGING="$(mktemp -d "${TMPDIR:-/tmp}/arduboy-deb-staging.XXXXXX")"
         DEB_ROOT="$DEB_STAGING/$DEB_NAME"
-        rm -rf "$DEB_ROOT"
 
         # Directory structure
         mkdir -p "$DEB_ROOT/DEBIAN"
@@ -199,6 +211,7 @@ POSTINST
 
         # Cleanup staging
         rm -rf "$DEB_STAGING"
+        DEB_STAGING=""
     fi
 else
     echo "[2/3] Skipping .deb (not requested)"
@@ -213,8 +226,7 @@ if $BUILD_RPM; then
         echo "         Install: sudo dnf install rpm-build  (Fedora)"
         echo "                  sudo zypper install rpm-build (openSUSE)"
     else
-        RPM_TOPDIR="$DIST_DIR/rpm-staging"
-        rm -rf "$RPM_TOPDIR"
+        RPM_TOPDIR="$(mktemp -d "${TMPDIR:-/tmp}/arduboy-rpm-staging.XXXXXX")"
         mkdir -p "$RPM_TOPDIR"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
 
         # Create tarball for rpmbuild
@@ -242,6 +254,36 @@ Keywords=arduboy;gamebuino;avr;emulator;retro;
 StartupNotify=true
 DESKTOP
 
+        # AppStream metainfo
+        cat > "$TARBALL_STAGING/$TARBALL_DIR/$APP_NAME.metainfo.xml" <<META
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>${APP_NAME}</id>
+  <name>Arduboy Emulator</name>
+  <summary>${DESCRIPTION}</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT AND Apache-2.0</project_license>
+  <url type="homepage">${URL}</url>
+  <provides>
+    <binary>${APP_NAME}</binary>
+  </provides>
+  <releases>
+    <release version="${VERSION}" date="2025-02-18"/>
+  </releases>
+</component>
+META
+
+        # MIME type for .arduboy files
+        cat > "$TARBALL_STAGING/$TARBALL_DIR/$APP_NAME.xml" <<MIME
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-arduboy">
+    <comment>Arduboy game archive</comment>
+    <glob pattern="*.arduboy"/>
+  </mime-type>
+</mime-info>
+MIME
+
         cd "$TARBALL_STAGING"
         tar czf "${APP_NAME}-${VERSION}.tar.gz" "$TARBALL_DIR"
         rm -rf "$TARBALL_DIR"
@@ -258,7 +300,7 @@ Summary:        ${DESCRIPTION}
 License:        MIT AND Apache-2.0
 URL:            ${URL}
 Source0:        %{name}-%{version}.tar.gz
-ExclusiveArch:  x86_64
+ExclusiveArch:  ${RPM_ARCH}
 
 Requires:       alsa-lib
 Requires:       libX11
@@ -279,15 +321,21 @@ execution profiler, rewind, LCD effect, and portrait rotation.
 %install
 mkdir -p %{buildroot}%{_bindir}
 mkdir -p %{buildroot}%{_datadir}/applications
+mkdir -p %{buildroot}%{_datadir}/metainfo
+mkdir -p %{buildroot}%{_datadir}/mime/packages
 
 install -m 755 %{name} %{buildroot}%{_bindir}/%{name}
 install -m 644 %{name}.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
+install -m 644 %{name}.metainfo.xml %{buildroot}%{_datadir}/metainfo/%{name}.metainfo.xml
+install -m 644 %{name}.xml %{buildroot}%{_datadir}/mime/packages/%{name}.xml
 
 %files
 %license LICENSE-MIT LICENSE-APACHE
 %doc README.md CHANGELOG.md
 %{_bindir}/%{name}
 %{_datadir}/applications/%{name}.desktop
+%{_datadir}/metainfo/%{name}.metainfo.xml
+%{_datadir}/mime/packages/%{name}.xml
 
 %changelog
 * Tue Feb 18 2025 arduboy-emu contributors - 0.8.1-1
@@ -315,6 +363,7 @@ SPEC
 
         # Cleanup staging
         rm -rf "$RPM_TOPDIR"
+        RPM_TOPDIR=""
     fi
 else
     echo "[3/3] Skipping .rpm (not requested)"

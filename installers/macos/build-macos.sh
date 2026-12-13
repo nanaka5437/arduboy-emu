@@ -29,10 +29,22 @@ DIST_DIR="$PROJECT_ROOT/dist/macos"
 SIGN_IDENTITY=""
 BUILD_UNIVERSAL=false
 
+ENTITLEMENTS_FILE=""
+UNIVERSAL_BINARY=""
+cleanup() {
+    [ -n "$ENTITLEMENTS_FILE" ] && rm -f "$ENTITLEMENTS_FILE"
+    [ -n "$UNIVERSAL_BINARY" ] && rm -f "$UNIVERSAL_BINARY"
+}
+trap cleanup EXIT
+
 # Parse arguments
 while [ $# -gt 0 ]; do
     case "$1" in
         --sign)
+            if [ $# -lt 2 ]; then
+                echo "ERROR: --sign requires a signing identity argument" >&2
+                exit 1
+            fi
             SIGN_IDENTITY="$2"
             shift 2
             ;;
@@ -72,8 +84,9 @@ if $BUILD_UNIVERSAL; then
     cargo build --release -p arduboy-frontend --target x86_64-apple-darwin
     cargo build --release -p arduboy-frontend --target aarch64-apple-darwin
 
-    BINARY="$DIST_DIR/$BIN_NAME"
     mkdir -p "$DIST_DIR"
+    UNIVERSAL_BINARY="$DIST_DIR/$BIN_NAME"
+    BINARY="$UNIVERSAL_BINARY"
     lipo -create \
         "target/x86_64-apple-darwin/release/$BIN_NAME" \
         "target/aarch64-apple-darwin/release/$BIN_NAME" \
@@ -188,8 +201,8 @@ echo ""
 # --- Step 3: Code sign (optional) ---
 if [ -n "$SIGN_IDENTITY" ]; then
     echo "[3/5] Code signing..."
-    codesign --force --options runtime --sign "$SIGN_IDENTITY" \
-        --entitlements /dev/stdin "$APP_DIR" <<ENTITLEMENTS
+    ENTITLEMENTS_FILE="$(mktemp "${TMPDIR:-/tmp}/arduboy-entitlements.XXXXXX.plist")"
+    cat > "$ENTITLEMENTS_FILE" <<ENTITLEMENTS
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -201,6 +214,8 @@ if [ -n "$SIGN_IDENTITY" ]; then
 </dict>
 </plist>
 ENTITLEMENTS
+    codesign --force --options runtime --sign "$SIGN_IDENTITY" \
+        --entitlements "$ENTITLEMENTS_FILE" "$APP_DIR"
     echo "     Signed with: $SIGN_IDENTITY"
     codesign --verify --verbose "$APP_DIR"
     echo ""
@@ -265,9 +280,8 @@ productbuild \
 # Sign the .pkg if identity provided
 if [ -n "$SIGN_IDENTITY" ]; then
     INSTALLER_IDENTITY="${SIGN_IDENTITY/Application/Installer}"
-    productsign --sign "$INSTALLER_IDENTITY" "$PKG_FILE" "${PKG_FILE}.signed" 2>/dev/null && \
-        mv "${PKG_FILE}.signed" "$PKG_FILE" || \
-        echo "     Note: productsign failed (installer identity may differ)"
+    productsign --sign "$INSTALLER_IDENTITY" "$PKG_FILE" "${PKG_FILE}.signed"
+    mv "${PKG_FILE}.signed" "$PKG_FILE"
 fi
 
 # Cleanup temp files
