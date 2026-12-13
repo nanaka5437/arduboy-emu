@@ -21,8 +21,11 @@ EmulatorCore::~EmulatorCore() {
 bool EmulatorCore::loadFile(const QString &path) {
     const QByteArray p = path.toUtf8();
     const int rc = abemu_load_file(m_h, p.constData());
-    m_loaded = (rc == 0);
-    return m_loaded;
+    if (rc == 0) {
+        m_loaded = true;
+        return true;
+    }
+    return false;
 }
 
 QString EmulatorCore::lastError() const {
