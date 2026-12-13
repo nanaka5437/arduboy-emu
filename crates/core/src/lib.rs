@@ -552,7 +552,10 @@ impl Arduboy {
         ard.cpu.sp = sp;
 
         // ATmega328P defaults: PCD8544 display, DC=PC2(A2), CS=PC1(A1).
-        // Auto-detection in flush_spi may override CS/DC pins for non-standard configs.
+        // USART0 starts ready to transmit (UDRE0=1).
+        if cpu_type == CpuType::Atmega328p {
+            ard.mem.data[0xC0] = 0x20;
+        }
 
         ard
     }
@@ -596,8 +599,10 @@ impl Arduboy {
         // Data area: 256-byte (page) aligned
         let data_pages = (data.len() + 255) / 256;
 
-        let save_start_page = TOTAL_PAGES - save_pages;
-        let data_start_page = save_start_page - data_pages;
+        let save_pages = save_pages.min(TOTAL_PAGES);
+        let save_start_page = TOTAL_PAGES.saturating_sub(save_pages);
+        let data_pages = data_pages.min(save_start_page);
+        let data_start_page = save_start_page.saturating_sub(data_pages);
 
         let data_offset = data_start_page * 256;
         let save_offset = save_start_page * 256;
@@ -679,6 +684,15 @@ impl Arduboy {
         self.led_rgb = (0, 0, 0);
         self.led_tx = false;
         self.led_rx = false;
+        self.frame_count = 0;
+        self.dbg_spdr_writes = 0;
+        // Fresh audio state, but keep the user's audio preferences.
+        let filters_enabled = self.audio_buf.filters_enabled;
+        let crossfeed = self.audio_buf.crossfeed;
+        self.audio_buf = AudioBuffer::new();
+        self.audio_buf.bridge_mode = self.cpu_type == CpuType::Atmega32u4;
+        self.audio_buf.filters_enabled = filters_enabled;
+        self.audio_buf.crossfeed = crossfeed;
         // USART0 initial state (328P): UDRE0=1 (ready to transmit)
         if self.cpu_type == CpuType::Atmega328p {
             self.mem.data[0xC0] = 0x20; // UCSR0A: UDRE0=1
@@ -694,27 +708,9 @@ impl Arduboy {
 
         match self.cpu_type {
             CpuType::Atmega32u4 => {
-                // --- Arduboy pin mapping (32u4) ---
-                // UP=PF7, DOWN=PF4, LEFT=PF5, RIGHT=PF6, A=PE6, B=PB4
-                if self.display_type != DisplayType::Pcd8544 {
-                    let (pin, bit): (&mut u8, u8) = match btn {
-                        Button::Up => (&mut self.pin_f, 7),
-                        Button::Down => (&mut self.pin_f, 4),
-                        Button::Left => (&mut self.pin_f, 5),
-                        Button::Right => (&mut self.pin_f, 6),
-                        Button::A => (&mut self.pin_e, 6),
-                        Button::B => (&mut self.pin_b, 4),
-                    };
-                    if pressed {
-                        *pin &= !(1 << bit);
-                    } else {
-                        *pin |= 1 << bit;
-                    }
-                }
-
-                // --- Gamebuino pin mapping (32u4 with PCD8544) ---
-                // UP=PB5(9), DOWN=PD7(6), LEFT=PB4(8), RIGHT=PE6(7), A=PD4(4), B=PD1(2)
-                if self.display_type != DisplayType::Ssd1306 {
+                if self.display_type == DisplayType::Pcd8544 {
+                    // --- Gamebuino pin mapping (32u4 with PCD8544) ---
+                    // UP=PB5(9), DOWN=PD7(6), LEFT=PB4(8), RIGHT=PE6(7), A=PD4(4), B=PD1(2)
                     let (pin2, bit2): (&mut u8, u8) = match btn {
                         Button::Up => (&mut self.pin_b, 5),
                         Button::Down => (&mut self.pin_d, 7),
@@ -727,6 +723,22 @@ impl Arduboy {
                         *pin2 &= !(1 << bit2);
                     } else {
                         *pin2 |= 1 << bit2;
+                    }
+                } else {
+                    // --- Arduboy pin mapping (32u4 default / SSD1306) ---
+                    // UP=PF7, DOWN=PF4, LEFT=PF5, RIGHT=PF6, A=PE6, B=PB4
+                    let (pin, bit): (&mut u8, u8) = match btn {
+                        Button::Up => (&mut self.pin_f, 7),
+                        Button::Down => (&mut self.pin_f, 4),
+                        Button::Left => (&mut self.pin_f, 5),
+                        Button::Right => (&mut self.pin_f, 6),
+                        Button::A => (&mut self.pin_e, 6),
+                        Button::B => (&mut self.pin_b, 4),
+                    };
+                    if pressed {
+                        *pin &= !(1 << bit);
+                    } else {
+                        *pin |= 1 << bit;
                     }
                 }
             }
@@ -779,12 +791,14 @@ impl Arduboy {
                 // Check breakpoints
                 if !self.breakpoints.is_empty() && self.breakpoints.contains(&self.cpu.pc) {
                     self.breakpoint_hit = true;
+                    self.audio_buf.end_frame(self.cpu.tick);
                     return;
                 }
 
                 // Check watchpoint hits
                 if self.debugger.watch_hit.is_some() {
                     self.breakpoint_hit = true;
+                    self.audio_buf.end_frame(self.cpu.tick);
                     return;
                 }
 
@@ -808,12 +822,17 @@ impl Arduboy {
                 // end the frame here so the stale local counters aren't reused.
                 if self.did_reset {
                     self.flush_spi();
+                    self.audio_buf.end_frame(self.cpu.tick);
                     return;
                 }
             }
         }
         self.update_peripherals();
         self.flush_spi();
+        if self.did_reset {
+            self.audio_buf.end_frame(self.cpu.tick);
+            return;
+        }
 
         // End sample-accurate audio recording for this frame
         self.audio_buf.end_frame(self.cpu.tick);
@@ -1095,10 +1114,9 @@ impl Arduboy {
         if addr == 0x49 {
             return self.pll.read();
         }
-        // EEPROM data read
+        // EEPROM data read (returns value latched into EEDR on EERE)
         if addr == 0x40 {
-            let ea = self.mem.data[0x41] as u16 | ((self.mem.data[0x42] as u16) << 8);
-            return self.mem.eeprom.get(ea as usize).copied().unwrap_or(0xFF);
+            return self.mem.data[0x40];
         }
         // ADC reads
         if let Some(v) = self.adc.read(addr) {
@@ -1206,17 +1224,17 @@ impl Arduboy {
         // GPIO DDR/PORT writes - track pin changes
         match addr {
             0x24 | 0x25 => {
-                // DDRB, PORTB
+                // DDRB (0x24), PORTB (0x25)
                 if a < self.mem.data.len() {
                     self.mem.data[a] = value;
-                    // Track LED states from PORTB
-                    // RX LED = PB0 (active-low)
-                    self.led_rx = value & (1 << 0) == 0;
-                    // RGB LED digital: Blue=PB5, Red=PB6, Green=PB7 (active-high)
-                    self.led_rgb.2 = if value & (1 << 5) != 0 { 255 } else { 0 }; // Blue
-                    self.led_rgb.0 = if value & (1 << 6) != 0 { 255 } else { 0 }; // Red
-                    self.led_rgb.1 = if value & (1 << 7) != 0 { 255 } else { 0 };
-                    // Green
+                    let ddrb = self.mem.data[0x24];
+                    let portb = self.mem.data[0x25];
+                    // Arduboy RX LED (PB0) and common-anode RGB LED (PB5=B, PB6=R, PB7=G)
+                    // are active-low and driven when the corresponding DDRB bit is output.
+                    self.led_rx = (ddrb & (1 << 0) != 0) && (portb & (1 << 0) == 0);
+                    self.led_rgb.2 = if (ddrb & (1 << 5) != 0) && (portb & (1 << 5) == 0) { 255 } else { 0 };
+                    self.led_rgb.0 = if (ddrb & (1 << 6) != 0) && (portb & (1 << 6) == 0) { 255 } else { 0 };
+                    self.led_rgb.1 = if (ddrb & (1 << 7) != 0) && (portb & (1 << 7) == 0) { 255 } else { 0 };
                 }
                 return;
             }
@@ -1250,8 +1268,8 @@ impl Arduboy {
                             self.speaker2_prev = new_pc7;
                         }
                     }
-                    // Detect PC6 (speaker pin 1) transitions for GPIO-driven audio
-                    if addr == 0x28 {
+                    // Detect PC6 (speaker pin 1, ATmega32u4 only) transitions for GPIO-driven audio
+                    if addr == 0x28 && self.cpu_type == CpuType::Atmega32u4 {
                         let new_pc6 = value & (1 << 6) != 0;
                         if new_pc6 != self.speaker_prev_pc6 {
                             let tick = self.cpu.tick;
@@ -1479,6 +1497,7 @@ impl Arduboy {
                     }
                 } else {
                     self.spdr_in = 0xFF;
+                    self.mem.data[0x4E] = 0xFF;
                 }
 
                 // Display: always push to display SPI buffer.
@@ -1524,9 +1543,14 @@ impl Arduboy {
             return;
         }
 
-        // EEPROM control write
+        // EEPROM control write (EECR)
         if addr == 0x3F {
             let ea = self.mem.data[0x41] as u16 | ((self.mem.data[0x42] as u16) << 8);
+            // EERE (bit 0): latch EEPROM byte at EEAR into EEDR immediately
+            if value & 0x01 != 0 {
+                self.mem.data[0x40] = self.mem.eeprom.get(ea as usize).copied().unwrap_or(0xFF);
+            }
+            // EEPE (bit 1): write EEDR to EEPROM at EEAR
             if value & 0x02 != 0 {
                 let data_val = self.mem.data[0x40];
                 if (ea as usize) < self.mem.eeprom.len() {
@@ -1535,7 +1559,7 @@ impl Arduboy {
                 }
             }
             if a < self.mem.data.len() {
-                self.mem.data[a] = value & !2;
+                self.mem.data[a] = value & !0x03;
             }
             return;
         }
@@ -2082,6 +2106,7 @@ impl Arduboy {
     /// Load flash from an ELF file, returning parsed debug info.
     pub fn load_elf(&mut self, data: &[u8]) -> Result<elf::ElfFile, String> {
         let elf = elf::parse_elf(data)?;
+        self.mem.flash.fill(0xFF);
         let flash_len = elf.flash.len().min(self.mem.flash.len());
         self.mem.flash[..flash_len].copy_from_slice(&elf.flash[..flash_len]);
         self.reset();
@@ -2239,7 +2264,11 @@ impl Arduboy {
         self.audio_buf.left.level = s.audio_left_level;
         self.audio_buf.right.level = s.audio_right_level;
 
-        // Clear transient state
+        // Clear transient state and reset unserialized watchdog/audio edges
+        self.watchdog.reset();
+        self.audio_buf.begin_frame(self.cpu.tick);
+        self.audio_buf.end_frame(self.cpu.tick);
+        self.did_reset = false;
         self.spi_out.clear();
         self.serial_buf.clear();
         self.breakpoint_hit = false;

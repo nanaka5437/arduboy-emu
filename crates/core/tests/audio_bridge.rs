@@ -47,3 +47,14 @@ fn gamebuino_keeps_independent_audio() {
     let ard = Arduboy::new_with_cpu(CpuType::Atmega328p);
     assert!(!ard.audio_buf.bridge_mode);
 }
+
+#[test]
+fn reset_keeps_user_audio_preferences() {
+    let mut ard = Arduboy::new();
+    ard.audio_buf.filters_enabled = false;
+    ard.audio_buf.crossfeed = 0.25;
+    ard.reset();
+    assert!(!ard.audio_buf.filters_enabled);
+    assert_eq!(ard.audio_buf.crossfeed, 0.25);
+    assert!(ard.audio_buf.bridge_mode);
+}

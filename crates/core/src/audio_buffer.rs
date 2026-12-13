@@ -118,7 +118,7 @@ impl Biquad {
     fn lowpass(cutoff: f32, sample_rate: f32) -> Self {
         let w0 = 2.0 * PI * cutoff / sample_rate;
         let (sin_w, cos_w) = (w0.sin(), w0.cos());
-        let alpha = sin_w / (2.0 * SQRT_2);
+        let alpha = sin_w / SQRT_2;
         let a0_inv = 1.0 / (1.0 + alpha);
         Biquad {
             b0: ((1.0 - cos_w) * 0.5) * a0_inv,
@@ -135,7 +135,7 @@ impl Biquad {
     fn highpass(cutoff: f32, sample_rate: f32) -> Self {
         let w0 = 2.0 * PI * cutoff / sample_rate;
         let (sin_w, cos_w) = (w0.sin(), w0.cos());
-        let alpha = sin_w / (2.0 * SQRT_2);
+        let alpha = sin_w / SQRT_2;
         let a0_inv = 1.0 / (1.0 + alpha);
         Biquad {
             b0: ((1.0 + cos_w) * 0.5) * a0_inv,
@@ -297,6 +297,11 @@ impl AudioBuffer {
         clock_hz: u32,
         volume: f32,
     ) -> usize {
+        if sample_rate == 0 || clock_hz == 0 || !volume.is_finite() {
+            out.clear();
+            return 0;
+        }
+
         // Reconfigure filters if sample rate changed
         if self.configured_rate != sample_rate {
             self.configure_filters(sample_rate);
@@ -304,6 +309,7 @@ impl AudioBuffer {
 
         let frame_ticks = self.frame_end.saturating_sub(self.frame_start);
         if frame_ticks == 0 {
+            out.clear();
             return 0;
         }
 
