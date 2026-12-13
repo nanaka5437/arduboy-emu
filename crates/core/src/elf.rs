@@ -125,36 +125,53 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
     let e_shstrndx = u16le(data, 50) as usize;
 
     // ── Load program segments ──────────────────────────────────────────
-    let mut flash = vec![0u8; 32768]; // 32KB default
-    for i in 0..e_phnum {
-        let off = e_phoff + i * e_phentsize;
-        if off + e_phentsize > data.len() {
-            break;
-        }
-        let p_type = u32le(data, off);
-        if p_type != PT_LOAD {
-            continue;
-        }
-        let p_offset = u32le(data, off + 4) as usize;
-        let p_vaddr = u32le(data, off + 8) as usize;
-        let p_filesz = u32le(data, off + 16) as usize;
-        if p_vaddr < 0x800000 && p_offset + p_filesz <= data.len() {
-            let end = p_vaddr + p_filesz;
-            if end > flash.len() {
-                flash.resize(end, 0xFF);
+    // Cap flash allocation to prevent OOM on malformed ELF headers (1 MB max).
+    const MAX_FLASH_BYTES: usize = 1024 * 1024;
+    let mut flash = vec![0xFFu8; 32768]; // 32KB unprogrammed flash default
+    if e_phentsize >= 20 {
+        for i in 0..e_phnum {
+            let Some(off) = i.checked_mul(e_phentsize).and_then(|v| e_phoff.checked_add(v)) else {
+                break;
+            };
+            let Some(ph_end) = off.checked_add(e_phentsize) else {
+                break;
+            };
+            if ph_end > data.len() {
+                break;
             }
-            flash[p_vaddr..end].copy_from_slice(&data[p_offset..p_offset + p_filesz]);
+            let p_type = u32le(data, off);
+            if p_type != PT_LOAD {
+                continue;
+            }
+            let p_offset = u32le(data, off + 4) as usize;
+            // Use LMA (p_paddr) so AVR .data initializers (VMA in SRAM, LMA in flash)
+            // are loaded into flash for __do_copy_data.
+            let p_paddr = u32le(data, off + 12) as usize;
+            let p_filesz = u32le(data, off + 16) as usize;
+            let Some(file_end) = p_offset.checked_add(p_filesz) else {
+                continue;
+            };
+            let Some(end) = p_paddr.checked_add(p_filesz) else {
+                continue;
+            };
+            if p_paddr < 0x800000 && end <= MAX_FLASH_BYTES && file_end <= data.len() {
+                if end > flash.len() {
+                    flash.resize(end, 0xFF);
+                }
+                flash[p_paddr..end].copy_from_slice(&data[p_offset..file_end]);
+            }
         }
     }
 
     // ── Section headers ────────────────────────────────────────────────
-    let shstrtab_off = if e_shstrndx < e_shnum {
-        let sh = e_shoff + e_shstrndx * e_shentsize;
-        if sh + e_shentsize <= data.len() {
-            u32le(data, sh + 16) as usize
-        } else {
-            0
-        }
+    let shstrtab_off = if e_shentsize >= 40 && e_shstrndx < e_shnum {
+        e_shstrndx
+            .checked_mul(e_shentsize)
+            .and_then(|v| e_shoff.checked_add(v))
+            .and_then(|sh| sh.checked_add(e_shentsize).map(|end| (sh, end)))
+            .filter(|&(_, end)| end <= data.len())
+            .map(|(sh, _)| u32le(data, sh + 16) as usize)
+            .unwrap_or(0)
     } else {
         0
     };
@@ -166,49 +183,64 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
     let mut debug_line_off = 0usize;
     let mut debug_line_size = 0usize;
 
-    for i in 0..e_shnum {
-        let sh = e_shoff + i * e_shentsize;
-        if sh + e_shentsize > data.len() {
-            break;
-        }
-        let sh_name = u32le(data, sh) as usize;
-        let sh_type = u32le(data, sh + 4);
-        let sh_offset = u32le(data, sh + 16) as usize;
-        let sh_size = u32le(data, sh + 20) as usize;
-        let sh_link = u32le(data, sh + 24) as usize;
-        let sh_entsize = u32le(data, sh + 36) as usize;
+    if e_shentsize >= 40 {
+        for i in 0..e_shnum {
+            let Some(sh) = i.checked_mul(e_shentsize).and_then(|v| e_shoff.checked_add(v)) else {
+                break;
+            };
+            let Some(sh_end) = sh.checked_add(e_shentsize) else {
+                break;
+            };
+            if sh_end > data.len() {
+                break;
+            }
+            let sh_name = u32le(data, sh) as usize;
+            let sh_type = u32le(data, sh + 4);
+            let sh_offset = u32le(data, sh + 16) as usize;
+            let sh_size = u32le(data, sh + 20) as usize;
+            let sh_link = u32le(data, sh + 24) as usize;
+            let sh_entsize = u32le(data, sh + 36) as usize;
 
-        if sh_type == SHT_SYMTAB {
-            symtab_off = sh_offset;
-            symtab_size = sh_size;
-            symtab_entsize = if sh_entsize > 0 { sh_entsize } else { 16 };
-            symtab_link = sh_link;
-        }
-        let name = read_str(data, shstrtab_off + sh_name);
-        if name == ".debug_line" {
-            debug_line_off = sh_offset;
-            debug_line_size = sh_size;
+            if sh_type == SHT_SYMTAB {
+                symtab_off = sh_offset;
+                symtab_size = sh_size;
+                symtab_entsize = if sh_entsize >= 16 { sh_entsize } else { 16 };
+                symtab_link = sh_link;
+            }
+            if let Some(name_off) = shstrtab_off.checked_add(sh_name) {
+                let name = read_str(data, name_off);
+                if name == ".debug_line" {
+                    debug_line_off = sh_offset;
+                    debug_line_size = sh_size;
+                }
+            }
         }
     }
 
     // ── Symbol table ───────────────────────────────────────────────────
     let mut symbols = BTreeMap::new();
-    if symtab_off > 0 {
-        let strtab_off = if symtab_link < e_shnum {
-            let sh = e_shoff + symtab_link * e_shentsize;
-            if sh + e_shentsize <= data.len() {
-                u32le(data, sh + 16) as usize
-            } else {
-                0
-            }
+    if symtab_off > 0 && symtab_entsize >= 16 {
+        let strtab_off = if e_shentsize >= 40 && symtab_link < e_shnum {
+            symtab_link
+                .checked_mul(e_shentsize)
+                .and_then(|v| e_shoff.checked_add(v))
+                .and_then(|sh| sh.checked_add(e_shentsize).map(|end| (sh, end)))
+                .filter(|&(_, end)| end <= data.len())
+                .map(|(sh, _)| u32le(data, sh + 16) as usize)
+                .unwrap_or(0)
         } else {
             0
         };
 
         let count = symtab_size / symtab_entsize;
         for i in 0..count {
-            let off = symtab_off + i * symtab_entsize;
-            if off + symtab_entsize > data.len() {
+            let Some(off) = i.checked_mul(symtab_entsize).and_then(|v| symtab_off.checked_add(v)) else {
+                break;
+            };
+            let Some(ent_end) = off.checked_add(symtab_entsize) else {
+                break;
+            };
+            if ent_end > data.len() {
                 break;
             }
             let st_name = u32le(data, off) as usize;
@@ -217,20 +249,22 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
             let st_type = st_info & 0xF;
             // STT_FUNC=2, STT_OBJECT=1
             if (st_type == 2 || st_type == 1) && st_name > 0 {
-                let name = read_str(data, strtab_off + st_name);
-                if !name.is_empty() {
-                    symbols.insert(st_value, name);
+                if let Some(name_off) = strtab_off.checked_add(st_name) {
+                    let name = read_str(data, name_off);
+                    if !name.is_empty() {
+                        symbols.insert(st_value, name);
+                    }
                 }
             }
         }
     }
 
     // ── DWARF .debug_line ──────────────────────────────────────────────
-    let line_map = if debug_line_off > 0
-        && debug_line_size > 0
-        && debug_line_off + debug_line_size <= data.len()
-    {
-        parse_debug_line(&data[debug_line_off..debug_line_off + debug_line_size])
+    let line_map = if debug_line_off > 0 && debug_line_size > 0 {
+        match debug_line_off.checked_add(debug_line_size) {
+            Some(end) if end <= data.len() => parse_debug_line(&data[debug_line_off..end]),
+            _ => BTreeMap::new(),
+        }
     } else {
         BTreeMap::new()
     };
@@ -321,8 +355,12 @@ fn parse_debug_line(section: &[u8]) -> BTreeMap<u32, (String, u32)> {
 
         let header_length = u32le(section, pos) as usize;
         pos += 4;
-        let prog_start = pos + header_length;
-        if prog_start > unit_end {
+        let Some(prog_start) = pos.checked_add(header_length) else {
+            pos = unit_end;
+            continue;
+        };
+        let fixed_hdr = if version >= 4 { 6 } else { 5 };
+        if prog_start > unit_end || pos + fixed_hdr > prog_start {
             pos = unit_end;
             continue;
         }
@@ -340,6 +378,10 @@ fn parse_debug_line(section: &[u8]) -> BTreeMap<u32, (String, u32)> {
         pos += 1;
         let opcode_base = section[pos];
         pos += 1;
+        if line_range == 0 {
+            pos = unit_end;
+            continue;
+        }
 
         // Standard opcode lengths
         let mut std_lens = vec![0u8; opcode_base as usize];
@@ -353,23 +395,35 @@ fn parse_debug_line(section: &[u8]) -> BTreeMap<u32, (String, u32)> {
         // Directory table (null-terminated strings, ended by empty string)
         let mut dirs: Vec<String> = vec!["".into()]; // dir index 0 = compilation dir
         loop {
-            if pos >= section.len() || section[pos] == 0 {
-                pos += 1;
+            if pos >= prog_start || section[pos] == 0 {
+                pos = (pos + 1).min(prog_start);
                 break;
             }
-            let s = read_str(section, pos);
-            pos += s.len() + 1;
+            let start = pos;
+            while pos < prog_start && section[pos] != 0 {
+                pos += 1;
+            }
+            let s = String::from_utf8_lossy(&section[start..pos]).into_owned();
+            if pos < prog_start {
+                pos += 1;
+            }
             dirs.push(s);
         }
 
         // File name table
         let mut files: Vec<String> = vec!["<unknown>".into()]; // file index 0
         loop {
-            if pos >= section.len() || section[pos] == 0 {
+            if pos >= prog_start || section[pos] == 0 {
                 break;
             }
-            let name = read_str(section, pos);
-            pos += name.len() + 1;
+            let start = pos;
+            while pos < prog_start && section[pos] != 0 {
+                pos += 1;
+            }
+            let name = String::from_utf8_lossy(&section[start..pos]).into_owned();
+            if pos < prog_start {
+                pos += 1;
+            }
             let dir_idx = read_uleb128(section, &mut pos) as usize;
             let _mtime = read_uleb128(section, &mut pos);
             let _fsize = read_uleb128(section, &mut pos);
@@ -396,9 +450,10 @@ fn parse_debug_line(section: &[u8]) -> BTreeMap<u32, (String, u32)> {
             if op == 0 {
                 // Extended opcode
                 let ext_len = read_uleb128(section, &mut pos) as usize;
-                let ext_end = pos + ext_len;
-                if pos >= unit_end {
-                    break;
+                let ext_end = pos.saturating_add(ext_len).min(unit_end);
+                if ext_len == 0 || pos >= ext_end {
+                    pos = ext_end;
+                    continue;
                 }
                 let ext_op = section[pos];
                 pos += 1;

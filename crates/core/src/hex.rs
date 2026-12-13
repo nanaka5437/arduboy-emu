@@ -26,6 +26,13 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
         }
 
         let byte_count = bytes[0] as usize;
+        if bytes.len() != 4 + byte_count + 1 {
+            return Err(format!(
+                "Byte count mismatch: header says {}, got {} payload bytes",
+                byte_count,
+                bytes.len().saturating_sub(5)
+            ));
+        }
         let addr = ((bytes[1] as u16) << 8) | bytes[2] as u16;
         let record_type = bytes[3];
 
@@ -38,9 +45,13 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
         match record_type {
             0x00 => {
                 // Data record
-                let full_addr = base_addr + addr as u32;
+                let Some(full_addr) = base_addr.checked_add(addr as u32) else {
+                    return Err("Address overflow in HEX record".into());
+                };
                 for i in 0..byte_count {
-                    let target = (full_addr as usize) + i;
+                    let Some(target) = (full_addr as usize).checked_add(i) else {
+                        break;
+                    };
                     if target < flash.len() {
                         flash[target] = bytes[4 + i];
                         if target + 1 > max_addr {
@@ -55,7 +66,7 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
             }
             0x02 => {
                 // Extended segment address
-                if byte_count >= 2 {
+                if byte_count >= 2 && bytes.len() >= 6 {
                     base_addr = (((bytes[4] as u32) << 8) | bytes[5] as u32) << 4;
                 }
             }
@@ -64,7 +75,7 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
             }
             0x04 => {
                 // Extended linear address
-                if byte_count >= 2 {
+                if byte_count >= 2 && bytes.len() >= 6 {
                     base_addr = ((bytes[4] as u32) << 8 | bytes[5] as u32) << 16;
                 }
             }
