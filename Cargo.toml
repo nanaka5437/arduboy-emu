@@ -1,3 +1,10 @@
 [workspace]
 members = ["crates/core", "crates/frontend-minifb", "crates/ffi", "crates/wasm"]
 resolver = "2"
+
+[profile.release]
+lto = true
+
+[profile.release.package.arduboy-wasm]
+# Optimize the wasm binary for size.
+opt-level = "s"

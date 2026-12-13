@@ -24,12 +24,20 @@ let skin = DEFAULT_SKIN;
 const inputSources = Array.from({ length: 6 }, () => new Set());
 const activeGamepads = new Set();
 let catalog = null;
+let catalogPromise = null;
 let worker = null;
 let workerRequest = 0;
 let stepPending = false;
 let latestLeds = { rgb: [0, 0, 0], tx: false, rx: false };
 let latestFrame = null;
 const workerRequests = new Map();
+
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private mode / quota */ }
+}
 
 function workerCall(type, payload = {}, transfer = []) {
   const id = ++workerRequest;
@@ -47,7 +55,10 @@ function initWorker() {
   worker = new Worker('./emulator-worker.js', { type: 'module' });
   worker.addEventListener('message', ({ data }) => {
     if (data.type === 'frame') {
-      stepPending = false;
+      if (data.fromStep) {
+        stepPending = false;
+        fpsTick();
+      }
       latestLeds = { rgb: data.led, tx: data.tx, rx: data.rx };
       latestFrame = new Uint8Array(data.frame);
       draw(latestFrame);
@@ -58,7 +69,15 @@ function initWorker() {
       updateLeds();
       return;
     }
-    if (data.type !== 'response' || !data.id) return;
+    if (data.type !== 'response') return;
+    if (!data.id) {
+      if (data.error) {
+        stepPending = false;
+        console.error('Emulator worker notification error:', data.error);
+        setStatus(`Emulator error: ${data.error}`, true);
+      }
+      return;
+    }
     const request = workerRequests.get(data.id);
     if (!request) return;
     workerRequests.delete(data.id);
@@ -66,6 +85,7 @@ function initWorker() {
     else request.resolve(data.result);
   });
   worker.addEventListener('error', (event) => {
+    stepPending = false;
     for (const { reject } of workerRequests.values()) reject(event.error || new Error(event.message));
     workerRequests.clear();
     setStatus(`Emulator worker failed: ${event.message}`, true);
@@ -153,6 +173,17 @@ function setInput(button, source, pressed) {
   if (pad) pad.classList.toggle('active', isPressed);
 }
 
+function releaseAllInputs() {
+  for (let button = 0; button < inputSources.length; button++) {
+    const sources = inputSources[button];
+    if (sources.size === 0) continue;
+    sources.clear();
+    if (worker) workerNotify('setButton', { button, pressed: false });
+    const pad = document.querySelector(`.pad[data-btn="${button}"]`);
+    if (pad) pad.classList.remove('active');
+  }
+}
+
 function gamepadButton(gamepad, index) {
   const value = gamepad.buttons[index];
   return !!value && (value.pressed || value.value >= 0.5);
@@ -189,17 +220,29 @@ function pollGamepads() {
 }
 
 // ── IndexedDB persistence ─────────────────────────────────────────────────────
+let idbPromise = null;
+
 function idb() {
-  return new Promise((res, rej) => {
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((res, rej) => {
     const r = indexedDB.open('arduboy', 1);
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains('eeprom')) db.createObjectStore('eeprom');
       if (!db.objectStoreNames.contains('states')) db.createObjectStore('states');
     };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
+    r.onsuccess = () => {
+      const db = r.result;
+      db.onversionchange = () => { db.close(); idbPromise = null; };
+      db.onclose = () => { idbPromise = null; };
+      res(db);
+    };
+    r.onerror = () => {
+      idbPromise = null;
+      rej(r.error);
+    };
   });
+  return idbPromise;
 }
 async function idbPut(store, key, val) {
   const db = await idb();
@@ -221,13 +264,20 @@ async function idbGet(store, key) {
 }
 
 async function persistEeprom() {
-  if (!running || !romName || !await workerCall('eepromDirty')) return;
-  try { await idbPut('eeprom', romName, await workerCall('saveEeprom')); } catch (e) { /* quota */ }
+  const targetRom = romName;
+  if (!running || !targetRom || !await workerCall('eepromDirty')) return;
+  try {
+    const data = await workerCall('saveEeprom');
+    await idbPut('eeprom', targetRom, data);
+    if (romName === targetRom) {
+      await workerCall('clearEepromDirty');
+    }
+  } catch (e) { /* quota */ }
 }
 
 // ── ROM loading ────────────────────────────────────────────────────────────
 async function loadRom(file) {
-  loadRomBytes(file.name, new Uint8Array(await file.arrayBuffer()));
+  return loadRomBytes(file.name, new Uint8Array(await file.arrayBuffer()));
 }
 
 async function loadRomBytes(name, bytes) {
@@ -240,6 +290,10 @@ async function loadRomBytes(name, bytes) {
     return;
   }
   romName = name;
+  stepPending = false;
+  const gifBtn = $('gif');
+  gifBtn.classList.remove('recording');
+  gifBtn.textContent = '● Rec GIF';
 
   // Restore this ROM's saved EEPROM, if any.
   try {
@@ -270,7 +324,9 @@ async function autoLoadFromQuery() {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const bytes = new Uint8Array(await resp.arrayBuffer());
-    await loadRomBytes(url.split('/').pop() || 'rom.hex', bytes);
+    const pathname = new URL(url, location.href).pathname;
+    const filename = decodeURIComponent(pathname.split('/').pop() || '') || 'rom.hex';
+    await loadRomBytes(filename, bytes);
   } catch (err) {
     // A CORS or mixed-content block surfaces as an opaque "Failed to fetch".
     const hint = /^http:/i.test(url)
@@ -328,23 +384,32 @@ async function openCatalog() {
   const panel = $('catalog-panel');
   panel.hidden = false;
   if (catalog) { renderCatalog(); return; }
-  $('catalog-meta').textContent = 'Loading catalog…';
-  try {
-    const response = await fetch('./catalogs/arduboy-collection.json', { cache: 'no-cache' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    catalog = await response.json();
-    const select = $('catalog-category');
-    const categories = [...new Set(catalog.games.map((game) => game.category).filter(Boolean))].sort();
-    for (const category of categories) {
-      const option = document.createElement('option');
-      option.value = category;
-      option.textContent = category;
-      select.append(option);
-    }
-    renderCatalog();
-  } catch (err) {
-    $('catalog-meta').textContent = `Could not load the catalog: ${err}`;
+  if (catalogPromise) {
+    await catalogPromise;
+    return;
   }
+  $('catalog-meta').textContent = 'Loading catalog…';
+  catalogPromise = (async () => {
+    try {
+      const response = await fetch('./catalogs/arduboy-collection.json', { cache: 'no-cache' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      catalog = await response.json();
+      const select = $('catalog-category');
+      const categories = [...new Set(catalog.games.map((game) => game.category).filter(Boolean))].sort();
+      for (const category of categories) {
+        const option = document.createElement('option');
+        option.value = category;
+        option.textContent = category;
+        select.append(option);
+      }
+      renderCatalog();
+    } catch (err) {
+      $('catalog-meta').textContent = `Could not load the catalog: ${err}`;
+    } finally {
+      catalogPromise = null;
+    }
+  })();
+  await catalogPromise;
 }
 
 async function loadCatalogRom(game) {
@@ -352,7 +417,10 @@ async function loadCatalogRom(game) {
   try {
     const response = await fetch(game.hexUrl);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const extension = game.hexUrl.toLowerCase().includes('.arduboy') ? '.arduboy' : '.hex';
+    const lowerUrl = new URL(game.hexUrl, location.href).pathname.toLowerCase();
+    const extension = lowerUrl.endsWith('.arduboy') ? '.arduboy'
+      : lowerUrl.endsWith('.elf') ? '.elf'
+      : '.hex';
     await loadRomBytes(`catalog:${game.id}${extension}`, new Uint8Array(await response.arrayBuffer()));
     $('catalog-panel').hidden = true;
   } catch (err) {
@@ -392,7 +460,11 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-const baseName = () => (romName ? romName.replace(/\.[^.]+$/, '') : 'arduboy');
+const baseName = () => {
+  const raw = romName ? romName.replace(/\.[^.]+$/, '') : 'arduboy';
+  const clean = raw.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  return clean || 'arduboy';
+};
 
 function screenshot() {
   if (!running) return;
@@ -443,7 +515,7 @@ function applySkin(requested) {
   const device = $('device');
   device.className = SKINS[skin].className;
   $('skin').value = skin;
-  localStorage.setItem('arduboy.skin', skin);
+  storageSet('arduboy.skin', skin);
 }
 function toggleFullscreen() {
   const stage = $('stage');
@@ -468,7 +540,7 @@ function updateLeds() {
   $('rx').style.background = latestLeds.rx ? 'var(--good)' : '#333';
 }
 
-// FPS meter (sampled from the render loop).
+// FPS meter (sampled from completed emulated frames).
 let fpsFrames = 0, fpsLast = performance.now();
 function fpsTick() {
   fpsFrames++;
@@ -482,7 +554,14 @@ function fpsTick() {
 // ── Input ─────────────────────────────────────────────────────────────────
 const KEY_MAP = { ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3, KeyZ: 4, KeyX: 5 };
 
+function isEditableTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target.isContentEditable;
+}
+
 function onKeyDown(e) {
+  if (isEditableTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
   const btn = KEY_MAP[e.code];
   if (btn !== undefined) {
     e.preventDefault();
@@ -497,6 +576,7 @@ function onKeyDown(e) {
   if (shortcuts[e.code]) { e.preventDefault(); shortcuts[e.code](); }
 }
 function onKeyUp(e) {
+  if (isEditableTarget(e.target)) return;
   const btn = KEY_MAP[e.code];
   if (btn !== undefined) { e.preventDefault(); setInput(btn, `key-${e.code}`, false); }
 }
@@ -511,7 +591,7 @@ function wireTouch() {
     pad.addEventListener('pointerdown', (e) => {
       e.preventDefault(); pad.setPointerCapture?.(e.pointerId); ensureAudio(); press(true);
     });
-    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+    for (const ev of ['pointerup', 'pointercancel']) {
       pad.addEventListener(ev, (e) => { e.preventDefault(); press(false); });
     }
     // Guard against a stuck button if the pointer is lost.
@@ -534,7 +614,7 @@ async function main() {
   window.__abemu = { call: workerCall };
   imageData = ctx.createImageData(dimensions.width, dimensions.height);
   if (latestFrame) draw(latestFrame);
-  setStatus('Open a ROM to start (.hex / .arduboy)');
+  setStatus('Open a ROM to start (.hex / .arduboy / .elf)');
 
   const skinSelect = $('skin');
   for (const [key, value] of Object.entries(SKINS)) {
@@ -543,25 +623,31 @@ async function main() {
     option.textContent = `${value.label} — ${value.description}`;
     skinSelect.append(option);
   }
-  const requestedSkin = new URLSearchParams(location.search).get('skin') || localStorage.getItem('arduboy.skin');
+  const requestedSkin = new URLSearchParams(location.search).get('skin') || storageGet('arduboy.skin');
   applySkin(requestedSkin);
 
-  const frame = (now) => { loop(now); fpsTick(); requestAnimationFrame(frame); };
+  const frame = (now) => { loop(now); requestAnimationFrame(frame); };
   requestAnimationFrame((t) => { lastTime = t; requestAnimationFrame(frame); });
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', releaseAllInputs);
   window.addEventListener('gamepadconnected', pollGamepads);
   window.addEventListener('gamepaddisconnected', pollGamepads);
   wireTouch();
 
-  $('file').addEventListener('change', (e) => { if (e.target.files[0]) loadRom(e.target.files[0]); });
+  $('file').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) loadRom(f);
+  });
   $('catalog').addEventListener('click', openCatalog);
   $('catalog-close').addEventListener('click', () => { $('catalog-panel').hidden = true; });
   $('catalog-search').addEventListener('input', renderCatalog);
   $('catalog-category').addEventListener('change', renderCatalog);
   $('fx').addEventListener('change', async (e) => {
     const f = e.target.files[0];
+    e.target.value = '';
     if (!f) return;
     const data = new Uint8Array(await f.arrayBuffer());
     await workerCall('loadFx', { data: data.buffer }, [data.buffer]);

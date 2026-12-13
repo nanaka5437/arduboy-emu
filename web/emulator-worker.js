@@ -12,14 +12,23 @@ function copyBytes(value) {
   return new Uint8Array(value).slice();
 }
 
-function postFrame(includeAudio = false, sampleRate = 48000, volume = 0) {
+function postFrame(includeAudio = false, sampleRate = 48000, volume = 0, fromStep = false) {
   const frame = copyBytes(emu.frame());
-  const message = { type: 'frame', frame: frame.buffer, led: Array.from(emu.ledRgb()), tx: emu.ledTx(), rx: emu.ledRx() };
+  const message = {
+    type: 'frame',
+    fromStep,
+    frame: frame.buffer,
+    led: Array.from(emu.ledRgb()),
+    tx: emu.ledTx(),
+    rx: emu.ledRx(),
+  };
   const transfer = [frame.buffer];
   if (includeAudio && volume > 0) {
     const audio = new Float32Array(emu.renderAudio(sampleRate, volume));
-    message.audio = audio.buffer;
-    transfer.push(audio.buffer);
+    if (audio.length > 0) {
+      message.audio = audio.buffer;
+      transfer.push(audio.buffer);
+    }
   }
   self.postMessage(message, transfer);
 }
@@ -27,13 +36,13 @@ function postFrame(includeAudio = false, sampleRate = 48000, volume = 0) {
 async function handle(type, payload) {
   switch (type) {
     case 'init':
-      await init(new URL('./pkg/arduboy_bg.wasm', import.meta.url));
+      await init({ module_or_path: new URL('./pkg/arduboy_bg.wasm', import.meta.url) });
       emu = new AbEmu();
       postFrame();
       return { width: AbEmu.screenWidth(), height: AbEmu.screenHeight() };
     case 'step':
       emu.runFrame();
-      postFrame(true, payload.sampleRate, payload.volume);
+      postFrame(true, payload.sampleRate, payload.volume, true);
       return null;
     case 'setButton': emu.setButton(payload.button, payload.pressed); return null;
     case 'loadFile':
@@ -44,6 +53,7 @@ async function handle(type, payload) {
     case 'reset': emu.reset(); postFrame(); return null;
     case 'loadEeprom': emu.loadEeprom(bytes(payload.data)); return null;
     case 'eepromDirty': return emu.eepromDirty();
+    case 'clearEepromDirty': emu.clearEepromDirty(); return null;
     case 'saveEeprom': return copyBytes(emu.saveEeprom());
     case 'saveState': return copyBytes(emu.saveState());
     case 'loadState': emu.loadState(bytes(payload.data)); postFrame(); return null;
