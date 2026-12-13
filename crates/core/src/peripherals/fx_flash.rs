@@ -78,15 +78,21 @@ impl FxFlash {
 
     /// Load flash data at a specific offset
     pub fn load_data_at(&mut self, bin: &[u8], offset: usize) {
+        if offset >= FLASH_SIZE {
+            return;
+        }
         self.ensure_data();
-        let end = (offset + bin.len()).min(FLASH_SIZE);
-        let len = end - offset;
+        let len = bin.len().min(FLASH_SIZE - offset);
+        let end = offset + len;
         self.data[offset..end].copy_from_slice(&bin[..len]);
         self.loaded = true;
     }
 
     /// Called when CS goes HIGH - deselect, reset state machine
     pub fn deselect(&mut self) {
+        if matches!(self.state, FxState::Programming { .. }) {
+            self.write_enabled = false;
+        }
         self.state = FxState::Idle;
     }
 
@@ -95,6 +101,10 @@ impl FxFlash {
     pub fn transfer(&mut self, mosi: u8) -> u8 {
         match self.state {
             FxState::Idle => {
+                // W25Q128 ignores all commands except Release Power Down (0xAB) while powered down
+                if self.powered_down && mosi != 0xAB {
+                    return 0xFF;
+                }
                 // First byte after CS low = command
                 match mosi {
                     0x03 => {
@@ -226,7 +236,7 @@ impl FxFlash {
                     _ => 0x00,
                 };
                 self.state = FxState::JedecId {
-                    byte_idx: byte_idx + 1,
+                    byte_idx: byte_idx.saturating_add(1),
                 };
                 val
             }
@@ -235,7 +245,7 @@ impl FxFlash {
                 // 3 dummy bytes then device ID
                 let val = if byte_idx >= 3 { 0x17 } else { 0xFF };
                 self.state = FxState::ReleasePD {
-                    byte_idx: byte_idx + 1,
+                    byte_idx: byte_idx.saturating_add(1),
                 };
                 val
             }
@@ -264,7 +274,8 @@ impl FxFlash {
             }
 
             FxState::Programming { addr } => {
-                if self.write_enabled && !self.data.is_empty() {
+                if self.write_enabled {
+                    self.ensure_data();
                     let idx = (addr as usize) % self.data.len();
                     // Flash programming can only clear bits (AND operation)
                     self.data[idx] &= mosi;
@@ -281,11 +292,14 @@ impl FxFlash {
                 let new_count = addr_bytes + 1;
                 if new_count >= 3 {
                     if self.write_enabled && !self.data.is_empty() {
-                        // Erase 4KB sector
-                        let sector_start = (new_addr as usize) & !(4096 - 1);
-                        let sector_end = (sector_start + 4096).min(self.data.len());
-                        for b in &mut self.data[sector_start..sector_end] {
-                            *b = 0xFF;
+                        // Erase 4KB sector within 24-bit flash bounds
+                        let masked = (new_addr as usize) % FLASH_SIZE;
+                        let sector_start = masked & !(4096 - 1);
+                        if sector_start < self.data.len() {
+                            let sector_end = (sector_start + 4096).min(self.data.len());
+                            for b in &mut self.data[sector_start..sector_end] {
+                                *b = 0xFF;
+                            }
                         }
                     }
                     self.write_enabled = false;

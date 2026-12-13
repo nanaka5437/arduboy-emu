@@ -123,28 +123,36 @@ impl Timer4 {
         }
         self.tick += timer_ticks * self.prescale as u64;
 
-        let top = self.get_top();
+        let top = self.get_top() as u64;
+        let period = top + 1;
+        let old_cnt = (self.tcnt as u64).min(top);
 
-        for _ in 0..timer_ticks.min(2048) {
-            self.tcnt = self.tcnt.wrapping_add(1) & 0x3FF; // 10-bit
+        let count_hits = |target: u64| -> u32 {
+            if target >= period {
+                return 0;
+            }
+            let dist = if target > old_cnt {
+                target - old_cnt
+            } else {
+                period - old_cnt + target
+            };
+            if timer_ticks < dist {
+                0
+            } else {
+                (1 + (timer_ticks - dist) / period).min(u32::MAX as u64) as u32
+            }
+        };
 
-            // Compare matches
-            if self.tcnt == self.ocr_a {
-                self.ocf_a += 1;
-            }
-            if self.tcnt == self.ocr_b {
-                self.ocf_b += 1;
-            }
-            if self.tcnt == self.ocr_d {
-                self.ocf_d += 1;
-            }
+        self.ocf_a = self.ocf_a.saturating_add(count_hits(self.ocr_a as u64));
+        self.ocf_b = self.ocf_b.saturating_add(count_hits(self.ocr_b as u64));
+        self.ocf_d = self.ocf_d.saturating_add(count_hits(self.ocr_d as u64));
 
-            // TOP / overflow
-            if self.tcnt >= top {
-                self.tcnt = 0;
-                self.tov += 1;
-            }
+        let total = old_cnt + timer_ticks;
+        let overflows = (total / period).min(u32::MAX as u64) as u32;
+        if overflows > 0 {
+            self.tov = self.tov.saturating_add(overflows);
         }
+        self.tcnt = (total % period) as u16 & 0x3FF;
     }
 
     /// Get TOP value based on WGM mode
@@ -223,8 +231,9 @@ impl Timer4 {
     pub fn write(&mut self, addr: u16, value: u8, tick: u64) -> bool {
         match addr {
             0xBE => {
-                // TCNT4 low — combine with TC4H
+                // TCNT4 low — combine with TC4H and resync tick
                 self.tcnt = (value as u16) | ((self.tc4h as u16 & 0x03) << 8);
+                self.tick = tick;
                 true
             }
             0xBF => {
@@ -238,7 +247,8 @@ impl Timer4 {
                 true
             }
             0xC1 => {
-                // TCCR4B
+                // TCCR4B: flush elapsed ticks under previous prescaler first
+                self.update(tick, &mut []);
                 let was_stopped = self.prescale == 0;
                 self.tccr_b = value;
                 self.cs = value & 0x0F;

@@ -18,6 +18,7 @@ pub struct Spi {
     pub spi2x: bool,
     pub spie: bool,
     pub spe: bool,
+    spsr_read: bool,
 }
 
 impl Spi {
@@ -28,6 +29,7 @@ impl Spi {
             spi2x: false,
             spie: false,
             spe: false,
+            spsr_read: false,
         }
     }
 
@@ -48,7 +50,8 @@ impl Spi {
                 true
             }
             SPDR => {
-                // Data written to SPDR → triggers SPI transfer
+                // Data written to SPDR → clears prior sequence and triggers SPI transfer
+                self.spsr_read = false;
                 self.spif = true;
                 true
             }
@@ -56,9 +59,22 @@ impl Spi {
         }
     }
 
-    pub fn read(&self, addr: u16) -> Option<u8> {
+    pub fn read(&mut self, addr: u16) -> Option<u8> {
         match addr {
-            SPSR => Some(((self.spif as u8) << 7) | ((self.wcol as u8) << 6) | (self.spi2x as u8)),
+            SPSR => {
+                if self.spif {
+                    self.spsr_read = true;
+                }
+                Some(((self.spif as u8) << 7) | ((self.wcol as u8) << 6) | (self.spi2x as u8))
+            }
+            SPDR => {
+                // AVR clears SPIF when SPDR is read after SPSR was read with SPIF set
+                if self.spsr_read {
+                    self.spif = false;
+                    self.spsr_read = false;
+                }
+                None
+            }
             _ => None,
         }
     }

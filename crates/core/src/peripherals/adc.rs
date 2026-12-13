@@ -22,6 +22,8 @@ pub struct Adc {
     pub adif: bool,
     pub adch: u8,
     pub adcl: u8,
+    pub adate: bool,
+    pub adps: u8,
 }
 
 impl Adc {
@@ -33,6 +35,8 @@ impl Adc {
             adif: false,
             adch: 0,
             adcl: 0,
+            adate: false,
+            adps: 0,
         }
     }
 
@@ -44,7 +48,9 @@ impl Adc {
     pub fn write(&mut self, addr: u16, value: u8, _rng: &mut u32) -> bool {
         if addr == ADCSRA {
             self.aden = value & 0x80 != 0;
+            self.adate = value & 0x20 != 0;
             self.adie = value & 0x08 != 0;
+            self.adps = value & 0x07;
             // ADIF is cleared by writing a logical 1 to it.
             if value & 0x10 != 0 {
                 self.adif = false;
@@ -78,9 +84,13 @@ impl Adc {
                 if self.adif {
                     val |= 0x10;
                 }
+                if self.adate {
+                    val |= 0x20;
+                }
                 if self.adie {
                     val |= 0x08;
                 }
+                val |= self.adps & 0x07;
                 Some(val)
             }
             ADCH => Some(self.adch),
@@ -93,7 +103,8 @@ impl Adc {
         // Complete an in-progress conversion. Works for both polling (software
         // watches ADSC) and interrupt-driven (ADIF/ADIE) use.
         if self.aden && self.adsc {
-            self.adch = xorshift(rng);
+            // 10-bit right-adjusted ADC result: ADCH holds bits [9:8] (0..=3)
+            self.adch = xorshift(rng) & 0x03;
             self.adcl = xorshift(rng);
             self.adsc = false;
             self.adif = true;

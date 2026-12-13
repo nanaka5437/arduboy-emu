@@ -31,7 +31,7 @@ impl Pll {
     pub fn write(&mut self, value: u8) {
         self.pindiv = value & 0x10 != 0;
         self.plle = value & 0x02 != 0;
-        self.plock = true; // PLL locks instantly in emulation
+        self.plock = self.plle; // PLL locks instantly when enabled, unlocks when disabled
     }
 
     /// Capture state for save state.
