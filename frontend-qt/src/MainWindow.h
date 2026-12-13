@@ -45,7 +45,6 @@ private slots:
     void loadState();
     void toggleMute();
     void toggleSmooth();
-    void toggleRegisters();
     void toggleFullscreen();
     void setScale(int factor);
     void setSkin(int skin);

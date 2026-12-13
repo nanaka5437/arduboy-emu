@@ -48,6 +48,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     m_audio = new AudioOutput(this);
     m_audio->start(44100);
 
+    // Register dock (hidden by default). Created before buildMenus(), which
+    // uses its toggleViewAction() for View > Registers.
+    m_regDock = new QDockWidget(tr("Registers"), this);
+    m_regView = new QPlainTextEdit(m_regDock);
+    m_regView->setReadOnly(true);
+    QFont mono("Consolas");
+    mono.setStyleHint(QFont::Monospace);
+    m_regView->setFont(mono);
+    m_regDock->setWidget(m_regView);
+    addDockWidget(Qt::RightDockWidgetArea, m_regDock);
+    m_regDock->hide();
+
     buildMenus();
 
     // Status bar
@@ -59,17 +71,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     statusBar()->addPermanentWidget(m_ledLabel);
     statusBar()->addPermanentWidget(m_cpuLabel);
     statusBar()->addPermanentWidget(m_fpsLabel);
-
-    // Register dock (hidden by default)
-    m_regDock = new QDockWidget(tr("Registers"), this);
-    m_regView = new QPlainTextEdit(m_regDock);
-    m_regView->setReadOnly(true);
-    QFont mono("Consolas");
-    mono.setStyleHint(QFont::Monospace);
-    m_regView->setFont(mono);
-    m_regDock->setWidget(m_regView);
-    addDockWidget(Qt::RightDockWidgetArea, m_regDock);
-    m_regDock->hide();
 
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
@@ -289,12 +290,6 @@ void MainWindow::toggleMute() {
 }
 
 void MainWindow::toggleSmooth() { m_display->setSmooth(!m_display->smooth()); }
-
-void MainWindow::toggleRegisters() {
-    m_regDock->setVisible(!m_regDock->isVisible());
-    if (m_regDock->isVisible() && m_core.isLoaded())
-        m_regView->setPlainText(m_core.dumpRegs());
-}
 
 void MainWindow::toggleFullscreen() {
     if (isFullScreen())
