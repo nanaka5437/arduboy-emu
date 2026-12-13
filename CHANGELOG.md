@@ -7,16 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
+### Added
+
+- **Qt 6 desktop client** (`frontend-qt/`) on top of a new C FFI layer (`crates/ffi`): device skins with clickable buttons, XInput gamepads, drag-and-drop ROM loading, register dock, GIF recording.
+- **Qt mobile / Android client** (`frontend-qt-mobile/`) with `arduboy://` ROM links.
+- **WebAssembly browser client** (`crates/wasm`, `web/`): emulation in a Web Worker, AudioWorklet output, Gamepad API, device skins, ArduboyCollection ROM catalog, PWA/offline support, and `.hex` / `.arduboy` / **`.elf`** loading.
+- **Watchdog timer (WDT)** emulation, including interrupt and system-reset modes and the timed WDCE sequence.
+- Regression tests for the AVR stack layout, timer counters above TOP (brute-force checked), timer restart, and audio settings surviving reset.
+
 ### Fixed
 
+#### CPU / interrupts
+- Return addresses are pushed big-endian (high byte at SP+1), as on hardware; avr-libc `setjmp`/`longjmp` and GDB backtraces now see the right layout.
+- All peripherals advance before an interrupt is dispatched, interrupts follow the datasheet priority order, and the instruction after `SEI` always runs first.
+- The program counter wraps at 32 KB of flash; SBI/CBI on `PINx` and interrupt-flag registers act on the addressed bit only.
+- ATmega328P SPI and ADC interrupts use the 328P vector table; Timer3 is no longer visible on the 328P.
+- Timer4 interrupt vectors on the 32u4, COM half-carry and FMUL-family carry flags, and 3-cycle skips over 2-word instructions.
+
+#### Timers / peripherals
 - **Tones after the first one were cut to a click** — A stopped 8/16-bit timer (`CSn2:0 = 0`) kept its last update timestamp, so the first update after the clock was switched back on replayed the whole stopped interval at once. Restarting a timer after a one-second pause queued ~125 compare matches, which then fired back-to-back and drained the tone's toggle budget in ~16 ms. ArduboyTones stops Timer3 between tones, so in practice every tone after the first was silent — for every game using the library. Timers now resync their timestamp when the clock select goes from stopped to running.
 - **Compare-match / overflow flags on the 16-bit timers** are single flags again (`OCFnA/B/C`, `TOVn`), as on the hardware, instead of a queue of pending matches that could be drained one per peripheral update.
 - **Speaker 2 was read from the wrong pin** — GPIO audio for the right channel watched PB5 (the blue RGB LED on the Arduboy) instead of PC7. High-volume/bridge mode (`ArduboyTones::volumeMode(VOLUME_ALWAYS_HIGH)`, `TONE_HIGH_VOLUME`) is now audible, LED activity no longer leaks into the audio, and the pin is only sampled on the ATmega32u4.
 - **Timer3 `TCNT3H`/`TCNT3L` addresses were swapped** (`TCNT3L` is 0x94, `TCNT3H` is 0x95); Timer1 was already correct.
 
-### Added
+- Compare-match and overflow math handles a counter above TOP (e.g. OCRnA lowered while running): it counts to MAX and wraps, instead of underflowing.
+- Prescaler changes flush elapsed ticks first; writing TCNT resyncs the timer; Timer4 uses closed-form counting.
+- SPIF clears on SPSR-then-SPDR reads; ADC results are 10-bit right-adjusted and `analogRead` polling terminates; PLL unlocks when disabled.
+- FX flash: bounds checks, power-down ignores commands until release, and write-enable clears after a page program.
 
-- `timer3_restart_does_not_replay_stopped_interval` regression test: mimics a tone library by running Timer3 in CTC with the compare-match interrupt, stopping the counter, idling ~1 M cycles, restarting, and pinning the number of interrupts in a fixed window (6; it was 129 before the fix).
+#### Display / audio / I/O
+- SSD1306 keeps an internal GDDRAM: vertical/page addressing, display off/on, contrast and invert re-render the whole screen, and hardware-scroll parameters are skipped. PCD8544 extended-mode commands, blank and all-on modes are decoded correctly.
+- RGB and RX LEDs are active-low and follow DDRB; EEPROM reads latch EEDR on EERE; the speaker PC6 is 32u4-only.
+- The Butterworth filters use Q = 1/√2 (they were Q = √2); Arduboy bridge pins render as differential mono.
+- `reset()` clears frame/audio state but keeps the audio filter and crossfeed settings.
+
+#### Loaders
+- ELF `.data` initialisers are loaded from their LMA (`p_paddr`), and ELF/DWARF/Intel HEX parsing is bounds-checked against malformed files.
+- Loading a broken ROM no longer replaces the running one (FFI, WebAssembly).
+
+#### Frontends
+- Qt: fixed a startup crash, keyboard buttons release on focus loss, EEPROM is saved before switching ROMs, macOS/Linux rpath and MinGW import libraries.
+- minifb: ELF switch/reload, rewind cleared on ROM change, GDB `continue` steps off a breakpoint, stdin EOF ends the debugger.
+- Web: cached assets refresh on online visits, IndexedDB is reused, stuck keys are released on blur, catalog ROMs load without a `ReferenceError`.
+- FFI: panics no longer unwind across the C ABI.
+
+### Changed
+
+- Release builds use LTO (`[profile.release]` moved to the workspace root).
+- Linux packages are built for the host architecture and ship AppStream metadata and a `.arduboy` MIME type.
+- Web production releases are promoted only from verified `v*` tags.
 
 ## [0.8.1] - 2025-02-18
 

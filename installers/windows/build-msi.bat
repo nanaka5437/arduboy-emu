@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  Arduboy Emulator - MSI Installer Builder v0.8.1
+rem  Arduboy Emulator - MSI Installer Builder v0.9.0
 rem  Uses WiX Toolset v5/v6 (dotnet tool)
 rem
 rem  Prerequisites:
@@ -9,10 +9,10 @@ rem    - .NET SDK 6+ (https://dotnet.microsoft.com/download)
 rem    - WiX: dotnet tool install -g wix
 rem
 rem  Usage:  build-msi.bat
-rem  Output: dist\windows\arduboy-emu-0.8.1-x64.msi
+rem  Output: dist\windows\arduboy-emu-0.9.0-x64.msi
 rem ============================================================
 
-set VERSION=0.8.1
+set VERSION=0.9.0
 set PROJECT_ROOT=%~dp0..\..
 
 echo ===================================

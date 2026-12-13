@@ -1,6 +1,6 @@
 [package]
 name = "arduboy-frontend"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 description = "Desktop frontend for arduboy-emu with display, audio, and gamepad"
 license = "MIT OR Apache-2.0"

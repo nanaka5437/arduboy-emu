@@ -3,7 +3,7 @@
 ; Requires: Inno Setup 6.x (https://jrsoftware.org/isinfo.php)
 
 #define MyAppName "Arduboy Emulator"
-#define MyAppVersion "0.8.1"
+#define MyAppVersion "0.9.0"
 #define MyAppPublisher "arduboy-emu"
 #define MyAppURL "https://github.com/example/arduboy-emu"
 #define MyAppExeName "arduboy-emu.exe"

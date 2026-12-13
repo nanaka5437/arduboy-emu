@@ -1,4 +1,4 @@
-//! Arduboy emulator frontend v0.8.1.
+//! Arduboy emulator frontend v0.9.0.
 //!
 // Hide the console window on Windows in release builds.
 // Debug builds still show it for eprintln!() diagnostics.
@@ -15,7 +15,7 @@
 //! - **GDB mode** (`--gdb <port>`): GDB Remote Serial Protocol server for
 //!   connection from avr-gdb or compatible clients.
 //!
-//! ## v0.8.1 features
+//! ## Features
 //! - Quick save (F5) / quick load (F9) with full emulator state persistence
 //! - Windows binary renamed from `arduboy-frontend.exe` to `arduboy-emu.exe`
 //! - Interactive debugger: `ram`, `io`, `w` (watchpoint), `prof`, `snap`/`ramdiff`
@@ -677,7 +677,7 @@ fn main() {
 
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Arduboy Emulator v0.8.1 - Rust");
+        eprintln!("Arduboy Emulator v0.9.0 - Rust");
         eprintln!("Usage: {} <file.hex|.arduboy|.elf> [options]", args[0]);
         eprintln!();
         eprintln!("Supported formats:");
@@ -933,9 +933,9 @@ fn run_gui(
     let mut scaled_h = SCREEN_HEIGHT * scale;
     let make_title = |game_t: &str| -> String {
         if game_t.is_empty() {
-            "Arduboy v0.8.1".to_string()
+            "Arduboy v0.9.0".to_string()
         } else {
-            format!("Arduboy v0.8.1 - {}", game_t)
+            format!("Arduboy v0.9.0 - {}", game_t)
         }
     };
     let mut title_base = make_title(game_title);
@@ -1909,7 +1909,7 @@ fn run_step_mode(args: &[String], arduboy: &mut Arduboy) {
         .and_then(|s| s.parse().ok())
         .unwrap_or(100_000);
 
-    println!("Interactive Debugger v0.8.1");
+    println!("Interactive Debugger v0.9.0");
     println!("Commands:");
     println!("  <Enter>/<N>  Step 1 or N instructions");
     println!("  r/run        Run to breakpoint/watchpoint");

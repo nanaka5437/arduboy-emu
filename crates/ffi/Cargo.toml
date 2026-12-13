@@ -1,6 +1,6 @@
 [package]
 name = "arduboy-ffi"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 description = "C FFI layer for arduboy-core (for Qt/C++ and other native frontends)"
 license = "MIT OR Apache-2.0"

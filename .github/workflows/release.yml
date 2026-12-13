@@ -1,7 +1,7 @@
 # Arduboy Emulator — Release Build Workflow
 # Builds Windows (.exe), Linux (.deb/.rpm), and macOS (.pkg/.dmg) packages
 #
-# Trigger: Push a tag like v0.8.1, or run manually from Actions tab
+# Trigger: Push a tag like v0.9.0, or run manually from Actions tab
 name: Build Release Packages
 
 on:

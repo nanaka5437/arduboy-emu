@@ -9,13 +9,13 @@
 #    - rpmbuild (for .rpm — install: sudo dnf install rpm-build)
 #
 #  Usage:  ./build-linux.sh [--deb] [--rpm] [--all]
-#  Output: dist/linux/arduboy-emu_0.8.1_<arch>.deb
-#          dist/linux/arduboy-emu-0.8.1-1.<rpm_arch>.rpm
+#  Output: dist/linux/arduboy-emu_0.9.0_<arch>.deb
+#          dist/linux/arduboy-emu-0.9.0-1.<rpm_arch>.rpm
 # ============================================================
 
 set -euo pipefail
 
-VERSION="0.8.1"
+VERSION="0.9.0"
 HOST_ARCH="$(uname -m)"
 case "$HOST_ARCH" in
     x86_64)  ARCH="amd64"; RPM_ARCH="x86_64" ;;
@@ -166,7 +166,7 @@ DESKTOP
     <binary>${APP_NAME}</binary>
   </provides>
   <releases>
-    <release version="${VERSION}" date="2025-02-18"/>
+    <release version="${VERSION}" date="2026-12-13"/>
   </releases>
 </component>
 META
@@ -268,7 +268,7 @@ DESKTOP
     <binary>${APP_NAME}</binary>
   </provides>
   <releases>
-    <release version="${VERSION}" date="2025-02-18"/>
+    <release version="${VERSION}" date="2026-12-13"/>
   </releases>
 </component>
 META
@@ -338,6 +338,10 @@ install -m 644 %{name}.xml %{buildroot}%{_datadir}/mime/packages/%{name}.xml
 %{_datadir}/mime/packages/%{name}.xml
 
 %changelog
+* Sun Dec 13 2026 arduboy-emu contributors - 0.9.0-1
+- Qt desktop/mobile and WebAssembly browser clients
+- Watchdog timer emulation and many CPU, timer, display and audio fixes
+
 * Tue Feb 18 2025 arduboy-emu contributors - 0.8.1-1
 - Save states (F5/F9 quick save/load)
 - Windows binary renamed to arduboy-emu.exe

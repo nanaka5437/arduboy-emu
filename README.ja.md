@@ -1,6 +1,6 @@
 # arduboy-emu
 
-**v0.8.1** — Rust で書かれたサイクル精度の Arduboy エミュレータです。
+**v0.9.0** — Rust で書かれたサイクル精度の Arduboy エミュレータです。
 
 ATmega32u4（Arduboy）と ATmega328P（Gamebuino Classic）マイコン（16 MHz）をエミュレートします。対話型デバッガ、実行プロファイラ、avr-gdb 用 GDB サーバを搭載。
 

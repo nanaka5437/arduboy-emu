@@ -1,9 +1,9 @@
 @echo off
 rem ============================================================
-rem  Arduboy Emulator - Windows Installer Builder v0.8.1
+rem  Arduboy Emulator - Windows Installer Builder v0.9.0
 rem ============================================================
 
-set VERSION=0.8.1
+set VERSION=0.9.0
 set PROJECT_ROOT=%~dp0..\..
 
 echo ===================================
