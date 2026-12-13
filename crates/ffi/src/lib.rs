@@ -17,7 +17,9 @@
 //! - Pointers returned by [`abemu_framebuffer`] are owned by the handle and stay
 //!   valid until the next mutating call or [`abemu_free`]; copy out if needed.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::os::raw::{c_char, c_int, c_uchar, c_uint};
 use std::path::Path;
 
@@ -46,6 +48,11 @@ pub struct Emu {
     gif: Option<(arduboy_core::gif::GifEncoder, String)>,
     /// Reusable f32 buffer for audio rendering.
     audio_scratch: Vec<f32>,
+    /// Pending USB serial bytes not yet consumed by the caller.
+    serial_pending: VecDeque<u8>,
+    /// Square-wave oscillator phases for hardware timer CTC tone fallback.
+    tone_phase_l: f32,
+    tone_phase_r: f32,
 }
 
 impl Emu {
@@ -74,6 +81,11 @@ unsafe fn handle<'a>(h: *mut Emu) -> Option<&'a mut Emu> {
     }
 }
 
+/// Prevent Rust panics from unwinding across the C ABI boundary.
+fn ffi_guard<T, F: FnOnce() -> T>(default: T, f: F) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(default)
+}
+
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
 
 /// Create a new, empty emulator (ATmega32u4, no ROM loaded).
@@ -88,6 +100,9 @@ pub extern "C" fn abemu_new() -> *mut Emu {
         scratch_str: CString::new("").unwrap(),
         gif: None,
         audio_scratch: Vec::new(),
+        serial_pending: VecDeque::new(),
+        tone_phase_l: 0.0,
+        tone_phase_r: 0.0,
     });
     Box::into_raw(emu)
 }
@@ -117,12 +132,9 @@ pub extern "C" fn abemu_last_error(h: *mut Emu) -> *const c_char {
 /// Locate a companion FX `.bin` next to a ROM, mirroring the desktop frontend:
 /// `game.hex` → `game.bin`, else `game-fx.bin`.
 fn auto_find_fx(rom_path: &str) -> Option<Vec<u8>> {
-    let bin = rom_path
-        .replace(".hex", ".bin")
-        .replace(".HEX", ".bin")
-        .replace(".arduboy", ".bin")
-        .replace(".elf", ".bin");
-    if bin != rom_path && Path::new(&bin).exists() {
+    let rom = Path::new(rom_path);
+    let bin = rom.with_extension("bin");
+    if bin != rom && bin.exists() {
         if let Ok(d) = std::fs::read(&bin) {
             return Some(d);
         }
@@ -240,32 +252,38 @@ pub extern "C" fn abemu_load_file(h: *mut Emu, path: *const c_char) -> c_int {
         }
     };
 
-    // Recreate the core for the detected CPU type.
-    emu.ard = Arduboy::new_with_cpu(cpu_type);
+    // Build and populate a fresh core first so a parse error never corrupts
+    // the currently running ROM or its rom_path/title association.
+    let mut new_ard = Arduboy::new_with_cpu(cpu_type);
 
     if let Some(elf) = elf_data {
-        if let Err(e) = emu.ard.load_elf(&elf) {
+        if let Err(e) = new_ard.load_elf(&elf) {
             emu.set_error(format!("ELF parse: {}", e));
             return -1;
         }
-    } else if let Err(e) = emu.ard.load_hex(&hex_str) {
+    } else if let Err(e) = new_ard.load_hex(&hex_str) {
         emu.set_error(format!("HEX parse: {}", e));
         return -1;
     }
 
     // Load FX flash at the standard layout, if present.
     if let Some(fx) = fx_data.take() {
-        emu.ard.load_fx_layout(&fx, fx_save.as_deref());
+        new_ard.load_fx_layout(&fx, fx_save.as_deref());
     }
-
-    emu.rom_path = path.clone();
-    emu.title = title;
 
     // Auto-load EEPROM sidecar if present.
     let eep = eeprom_path(&path);
     if let Ok(data) = std::fs::read(&eep) {
-        emu.ard.load_eeprom(&data);
+        new_ard.load_eeprom(&data);
     }
+
+    emu.ard = new_ard;
+    emu.rom_path = path.clone();
+    emu.title = title;
+    emu.gif = None;
+    emu.serial_pending.clear();
+    emu.tone_phase_l = 0.0;
+    emu.tone_phase_r = 0.0;
 
     0
 }
@@ -348,16 +366,18 @@ pub extern "C" fn abemu_reset(h: *mut Emu) {
 /// Run one video frame of emulation (~216000 cycles at 16 MHz).
 #[no_mangle]
 pub extern "C" fn abemu_run_frame(h: *mut Emu) {
-    if let Some(e) = unsafe { handle(h) } {
-        e.ard.run_frame();
-        // If a GIF recording is active, capture this frame.
-        if e.gif.is_some() {
-            let indices = framebuffer_to_indices(&e.ard);
-            if let Some((enc, _)) = e.gif.as_mut() {
-                enc.add_frame(&indices);
+    ffi_guard((), || {
+        if let Some(e) = unsafe { handle(h) } {
+            e.ard.run_frame();
+            // If a GIF recording is active, capture this frame.
+            if e.gif.is_some() {
+                let indices = framebuffer_to_indices(&e.ard);
+                if let Some((enc, _)) = e.gif.as_mut() {
+                    enc.add_frame(&indices);
+                }
             }
         }
-    }
+    });
 }
 
 /// Set a button state. `btn`: 0=Up 1=Down 2=Left 3=Right 4=A 5=B.
@@ -408,26 +428,58 @@ pub extern "C" fn abemu_render_audio(
     sample_rate: c_uint,
     volume: f32,
 ) -> c_int {
-    let emu = match unsafe { handle(h) } {
-        Some(e) => e,
-        None => return 0,
-    };
-    if out.is_null() || max_pairs <= 0 {
-        return 0;
-    }
-    // render_samples fills a Vec of interleaved L,R and returns the pair count.
-    let scratch = std::mem::take(&mut emu.audio_scratch);
-    let mut scratch = scratch;
-    let pairs = emu
-        .ard
-        .audio_buf
-        .render_samples(&mut scratch, sample_rate, CLOCK_HZ, volume);
-    let n = pairs.min(max_pairs as usize);
-    unsafe {
-        std::ptr::copy_nonoverlapping(scratch.as_ptr(), out, n * 2);
-    }
-    emu.audio_scratch = scratch;
-    n as c_int
+    ffi_guard(0, || {
+        let emu = match unsafe { handle(h) } {
+            Some(e) => e,
+            None => return 0,
+        };
+        if out.is_null() || max_pairs <= 0 || sample_rate == 0 || !volume.is_finite() {
+            return 0;
+        }
+        let mut scratch = std::mem::take(&mut emu.audio_scratch);
+        let pairs = if emu.ard.audio_buf.needs_render() {
+            emu.ard
+                .audio_buf
+                .render_samples(&mut scratch, sample_rate, CLOCK_HZ, volume)
+        } else {
+            // Fallback for hardware timer CTC tones (Timer1/3/4)
+            let (freq_l, freq_r) = emu.ard.get_audio_tone();
+            if freq_l > 0.0 || freq_r > 0.0 {
+                let frame_pairs = ((sample_rate as usize) / 60).max(1).min(max_pairs as usize);
+                scratch.clear();
+                scratch.reserve(frame_pairs * 2);
+                let sr = sample_rate as f32;
+                let amp = volume.clamp(0.0, 1.0);
+                for _ in 0..frame_pairs {
+                    let sl = if freq_l > 0.0 {
+                        emu.tone_phase_l = (emu.tone_phase_l + freq_l / sr) % 1.0;
+                        if emu.tone_phase_l < 0.5 { amp } else { -amp }
+                    } else {
+                        0.0
+                    };
+                    let sr_val = if freq_r > 0.0 {
+                        emu.tone_phase_r = (emu.tone_phase_r + freq_r / sr) % 1.0;
+                        if emu.tone_phase_r < 0.5 { amp } else { -amp }
+                    } else {
+                        sl
+                    };
+                    scratch.push(sl);
+                    scratch.push(sr_val);
+                }
+                frame_pairs
+            } else {
+                0
+            }
+        };
+        let n = pairs.min(max_pairs as usize);
+        if n > 0 {
+            unsafe {
+                std::ptr::copy_nonoverlapping(scratch.as_ptr(), out, n * 2);
+            }
+        }
+        emu.audio_scratch = scratch;
+        n as c_int
+    })
 }
 
 // ─── LEDs & serial ──────────────────────────────────────────────────────────
@@ -466,19 +518,25 @@ pub extern "C" fn abemu_led_rx(h: *mut Emu) -> c_int {
 /// Drain accumulated USB serial output into `out`. Returns the byte count.
 #[no_mangle]
 pub extern "C" fn abemu_take_serial(h: *mut Emu, out: *mut c_uchar, max: c_int) -> c_int {
-    let emu = match unsafe { handle(h) } {
-        Some(e) => e,
-        None => return 0,
-    };
-    if out.is_null() || max <= 0 {
-        return 0;
-    }
-    let bytes = emu.ard.take_serial_output();
-    let n = bytes.len().min(max as usize);
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n);
-    }
-    n as c_int
+    ffi_guard(0, || {
+        let emu = match unsafe { handle(h) } {
+            Some(e) => e,
+            None => return 0,
+        };
+        if out.is_null() || max <= 0 {
+            return 0;
+        }
+        emu.serial_pending.extend(emu.ard.take_serial_output());
+        let n = emu.serial_pending.len().min(max as usize);
+        for i in 0..n {
+            if let Some(b) = emu.serial_pending.pop_front() {
+                unsafe {
+                    *out.add(i) = b;
+                }
+            }
+        }
+        n as c_int
+    })
 }
 
 // ─── EEPROM ─────────────────────────────────────────────────────────────────
@@ -628,8 +686,12 @@ pub extern "C" fn abemu_gif_start(h: *mut Emu, path: *const c_char) -> c_int {
             return -1;
         }
     };
-    // 3 cs delay ≈ ~33fps playback (frames are captured every emulated frame).
-    let enc = arduboy_core::gif::GifEncoder::new(SCREEN_WIDTH as u16, SCREEN_HEIGHT as u16, 3);
+    if emu.gif.is_some() {
+        emu.set_error("GIF recording already in progress");
+        return -1;
+    }
+    // 2 cs delay (50fps) closely matches the ~60fps capture cadence.
+    let enc = arduboy_core::gif::GifEncoder::new(SCREEN_WIDTH as u16, SCREEN_HEIGHT as u16, 2);
     emu.gif = Some((enc, path));
     emu.clear_error();
     0
@@ -695,7 +757,7 @@ pub extern "C" fn abemu_dump_ram(
         Some(e) => e,
         None => return 0,
     };
-    let s = emu.ard.dump_ram(start as u16, length as u16);
+    let s = emu.ard.dump_ram(start.min(u16::MAX as u32) as u16, length.min(u16::MAX as u32) as u16);
     copy_str_out(&s, out, max)
 }
 
@@ -707,10 +769,13 @@ fn copy_str_out(s: &str, out: *mut c_char, max: c_int) -> c_int {
     if out.is_null() || max <= 0 {
         return 0;
     }
-    let bytes = s.as_bytes();
-    let n = bytes.len().min((max - 1) as usize);
+    let s = s.split('\0').next().unwrap_or("");
+    let mut n = s.len().min((max - 1) as usize);
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
     unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
+        std::ptr::copy_nonoverlapping(s.as_ptr(), out as *mut u8, n);
         *out.add(n) = 0;
     }
     n as c_int
