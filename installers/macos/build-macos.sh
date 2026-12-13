@@ -31,9 +31,13 @@ BUILD_UNIVERSAL=false
 
 ENTITLEMENTS_FILE=""
 UNIVERSAL_BINARY=""
+# Keep the script's own exit status: a bare `[ -n "" ] && ...` as the last
+# command would make a successful run exit 1.
 cleanup() {
-    [ -n "$ENTITLEMENTS_FILE" ] && rm -f "$ENTITLEMENTS_FILE"
-    [ -n "$UNIVERSAL_BINARY" ] && rm -f "$UNIVERSAL_BINARY"
+    local status=$?
+    if [ -n "$ENTITLEMENTS_FILE" ]; then rm -f "$ENTITLEMENTS_FILE"; fi
+    if [ -n "$UNIVERSAL_BINARY" ]; then rm -f "$UNIVERSAL_BINARY"; fi
+    return "$status"
 }
 trap cleanup EXIT
 

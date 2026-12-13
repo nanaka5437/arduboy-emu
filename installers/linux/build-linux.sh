@@ -36,9 +36,13 @@ DIST_DIR="$PROJECT_ROOT/dist/linux"
 
 DEB_STAGING=""
 RPM_TOPDIR=""
+# Keep the script's own exit status: a bare `[ -n "" ] && ...` as the last
+# command would make a successful run exit 1.
 cleanup() {
-    [ -n "$DEB_STAGING" ] && rm -rf "$DEB_STAGING"
-    [ -n "$RPM_TOPDIR" ] && rm -rf "$RPM_TOPDIR"
+    local status=$?
+    if [ -n "$DEB_STAGING" ]; then rm -rf "$DEB_STAGING"; fi
+    if [ -n "$RPM_TOPDIR" ]; then rm -rf "$RPM_TOPDIR"; fi
+    return "$status"
 }
 trap cleanup EXIT
 
