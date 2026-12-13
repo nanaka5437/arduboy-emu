@@ -130,9 +130,13 @@ void MainWindow::buildMenus() {
     QAction *smooth = view->addAction(tr("&Smooth scaling"));
     smooth->setCheckable(true);
     connect(smooth, &QAction::triggered, this, &MainWindow::toggleSmooth);
-    QAction *regs = view->addAction(tr("&Registers"));
-    regs->setCheckable(true);
-    connect(regs, &QAction::triggered, this, &MainWindow::toggleRegisters);
+    QAction *regs = m_regDock->toggleViewAction();
+    regs->setText(tr("&Registers"));
+    view->addAction(regs);
+    connect(m_regDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (visible && m_core.isLoaded())
+            m_regView->setPlainText(m_core.dumpRegs());
+    });
 
     QMenu *audio = menuBar()->addMenu(tr("&Audio"));
     QAction *mute = audio->addAction(tr("&Mute"), QKeySequence(Qt::Key_M), this,
@@ -186,11 +190,18 @@ void MainWindow::openRom() {
 }
 
 void MainWindow::openPath(const QString &path) {
+    if (m_core.isLoaded()) {
+        if (m_core.gifRecording())
+            m_core.gifStop();
+        if (m_core.eepromDirty())
+            m_core.saveEeprom();
+    }
     if (!m_core.loadFile(path)) {
         QMessageBox::warning(this, tr("Load failed"),
                              tr("Could not load %1:\n%2").arg(path, m_core.lastError()));
         return;
     }
+    releaseAllKeyboardButtons();
     m_romPath = path;
     const QString title = m_core.title();
     const QString base = QFileInfo(path).fileName();
@@ -374,6 +385,20 @@ void MainWindow::keyReleaseEvent(QKeyEvent *event) {
         return;
     }
     QMainWindow::keyReleaseEvent(event);
+}
+
+void MainWindow::changeEvent(QEvent *event) {
+    if (event->type() == QEvent::ActivationChange && !isActiveWindow())
+        releaseAllKeyboardButtons();
+    QMainWindow::changeEvent(event);
+}
+
+void MainWindow::releaseAllKeyboardButtons() {
+    for (int i = 0; i < 6; ++i) {
+        if (m_keyboardButtons[static_cast<size_t>(i)]) {
+            setButtonSource(static_cast<EmulatorCore::Button>(i), false, InputSource::Keyboard);
+        }
+    }
 }
 
 bool MainWindow::isSupportedRom(const QString &path) {

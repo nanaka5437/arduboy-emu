@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QMutexLocker>
 #include <QPainter>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -36,9 +37,15 @@ MobileEmulator::~MobileEmulator() {
 
 void MobileEmulator::paint(QPainter *painter) {
     painter->fillRect(boundingRect(), Qt::black);
-    const QImage &frame = m_core.frame();
-    painter->setRenderHint(QPainter::SmoothPixmapTransform, false);
-    painter->drawImage(boundingRect(), frame);
+    QImage frameCopy;
+    {
+        QMutexLocker locker(&m_frameMutex);
+        frameCopy = m_frontFrame;
+    }
+    if (!frameCopy.isNull()) {
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter->drawImage(boundingRect(), frameCopy);
+    }
 }
 
 void MobileEmulator::loadRom(const QUrl &url) {
@@ -51,6 +58,10 @@ void MobileEmulator::loadRom(const QUrl &url) {
     if (!m_core.loadFile(url.toLocalFile())) {
         setStatus(QStringLiteral("Load failed: %1").arg(m_core.lastError()));
         return;
+    }
+    {
+        QMutexLocker locker(&m_frameMutex);
+        m_frontFrame = m_core.frame().copy();
     }
     setStatus(QStringLiteral("Loaded %1").arg(m_core.title()));
     emit loadedChanged();
@@ -111,8 +122,14 @@ void MobileEmulator::loadRemoteRom(const QUrl &url) {
             setStatus(QStringLiteral("Unable to create the ROM cache"));
             return;
         }
+        const QString remotePath = downloadUrl.path().toLower();
+        QString ext = QStringLiteral(".hex");
+        if (remotePath.endsWith(QStringLiteral(".arduboy")))
+            ext = QStringLiteral(".arduboy");
+        else if (remotePath.endsWith(QStringLiteral(".elf")))
+            ext = QStringLiteral(".elf");
         const QString path = cacheDir + QStringLiteral("/remote-")
-            + QUuid::createUuid().toString(QUuid::WithoutBraces) + QStringLiteral(".hex");
+            + QUuid::createUuid().toString(QUuid::WithoutBraces) + ext;
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(rom) != rom.size() || !file.commit()) {
             setStatus(QStringLiteral("Unable to save downloaded ROM"));
@@ -147,6 +164,10 @@ void MobileEmulator::tick() {
     if (!m_core.isLoaded())
         return;
     m_core.runFrame();
+    {
+        QMutexLocker locker(&m_frameMutex);
+        m_frontFrame = m_core.frame().copy();
+    }
     const int pairs = m_core.renderAudio(m_audioSamples, m_audio.sampleRate(), kAudioVolume);
     if (pairs > 0)
         m_audio.writeSamples(m_audioSamples.constData(), pairs);

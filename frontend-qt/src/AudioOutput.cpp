@@ -9,6 +9,9 @@ AudioOutput::AudioOutput(QObject *parent) : QObject(parent) {}
 AudioOutput::~AudioOutput() { stop(); }
 
 bool AudioOutput::start(unsigned int sampleRate) {
+    stop();
+    if (sampleRate == 0)
+        sampleRate = 44100;
     m_sampleRate = sampleRate;
     m_format.setSampleRate(static_cast<int>(sampleRate));
     m_format.setChannelCount(2);
@@ -18,10 +21,14 @@ bool AudioOutput::start(unsigned int sampleRate) {
     if (dev.isNull())
         return false;
     if (!dev.isFormatSupported(m_format)) {
-        // Fall back to the device's preferred format's sample rate if needed.
+        // Fall back to the device's preferred sample rate, verifying float stereo support.
         m_format = dev.preferredFormat();
         m_format.setChannelCount(2);
         m_format.setSampleFormat(QAudioFormat::Float);
+        if (!dev.isFormatSupported(m_format) || m_format.sampleRate() <= 0) {
+            m_sampleRate = 44100;
+            return false;
+        }
         m_sampleRate = static_cast<unsigned int>(m_format.sampleRate());
     }
 

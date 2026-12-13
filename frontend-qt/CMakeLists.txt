@@ -26,7 +26,11 @@ else()
 endif()
 
 if(WIN32)
-    set(FFI_IMPLIB "${CARGO_TARGET_DIR}/arduboy_ffi.dll.lib")
+    if(MINGW)
+        set(FFI_IMPLIB "${CARGO_TARGET_DIR}/libarduboy_ffi.dll.a")
+    else()
+        set(FFI_IMPLIB "${CARGO_TARGET_DIR}/arduboy_ffi.dll.lib")
+    endif()
     set(FFI_SHARED "${CARGO_TARGET_DIR}/arduboy_ffi.dll")
 elseif(APPLE)
     set(FFI_IMPLIB "${CARGO_TARGET_DIR}/libarduboy_ffi.dylib")
@@ -42,6 +46,11 @@ find_program(CARGO_EXECUTABLE cargo REQUIRED)
 file(GLOB_RECURSE FFI_RUST_SOURCES
     "${REPO_ROOT}/crates/ffi/src/*.rs"
     "${REPO_ROOT}/crates/core/src/*.rs")
+list(APPEND FFI_RUST_SOURCES
+    "${REPO_ROOT}/Cargo.toml"
+    "${REPO_ROOT}/Cargo.lock"
+    "${REPO_ROOT}/crates/ffi/Cargo.toml"
+    "${REPO_ROOT}/crates/core/Cargo.toml")
 
 add_custom_command(
     OUTPUT "${FFI_IMPLIB}"
@@ -89,5 +98,23 @@ if(WIN32)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${FFI_SHARED}" "$<TARGET_FILE_DIR:arduboy-qt>"
         COMMENT "Copying arduboy_ffi.dll next to arduboy-qt.exe"
+        VERBATIM)
+elseif(APPLE)
+    set_target_properties(arduboy-qt PROPERTIES
+        BUILD_RPATH "@loader_path"
+        INSTALL_RPATH "@loader_path")
+    add_custom_command(TARGET arduboy-qt POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${FFI_SHARED}" "$<TARGET_FILE_DIR:arduboy-qt>"
+        COMMENT "Copying libarduboy_ffi.dylib next to arduboy-qt"
+        VERBATIM)
+else()
+    set_target_properties(arduboy-qt PROPERTIES
+        BUILD_RPATH "$ORIGIN"
+        INSTALL_RPATH "$ORIGIN")
+    add_custom_command(TARGET arduboy-qt POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${FFI_SHARED}" "$<TARGET_FILE_DIR:arduboy-qt>"
+        COMMENT "Copying libarduboy_ffi.so next to arduboy-qt"
         VERBATIM)
 endif()

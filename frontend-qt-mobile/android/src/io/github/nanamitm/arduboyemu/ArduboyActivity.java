@@ -15,7 +15,8 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public class ArduboyActivity extends QtActivity {
     private static final String PREFERENCES = "rom-transfer";
     private static final String PENDING_URL = "pending-url";
-    private static ArduboyActivity instance;
+    private static final Object LOCK = new Object();
+    private static volatile ArduboyActivity instance;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -37,18 +38,23 @@ public class ArduboyActivity extends QtActivity {
         Uri data = intent.getData();
         if (data == null || !"arduboy".equalsIgnoreCase(data.getScheme()))
             return;
-        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-            .putString(PENDING_URL, data.toString())
-            .apply();
+        synchronized (LOCK) {
+            getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                .putString(PENDING_URL, data.toString())
+                .apply();
+        }
     }
 
     /** Called from Qt through JNI; returns each received URI once. */
     public static String takePendingRomUrl() {
-        if (instance == null)
-            return "";
-        SharedPreferences preferences = instance.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
-        String value = preferences.getString(PENDING_URL, "");
-        preferences.edit().remove(PENDING_URL).apply();
-        return value;
+        synchronized (LOCK) {
+            ArduboyActivity act = instance;
+            if (act == null)
+                return "";
+            SharedPreferences preferences = act.getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+            String value = preferences.getString(PENDING_URL, "");
+            preferences.edit().remove(PENDING_URL).apply();
+            return value;
+        }
     }
 }

@@ -28,6 +28,7 @@ public:
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -57,6 +58,7 @@ private:
     void updateStatus();
     void setPaused(bool paused);
     void setButtonSource(EmulatorCore::Button button, bool pressed, InputSource source);
+    void releaseAllKeyboardButtons();
     void pollGamepad();
     bool mapButton(int key, EmulatorCore::Button &out) const;
     // True if `path` looks like a ROM we can load (.hex / .arduboy / .elf).

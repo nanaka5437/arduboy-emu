@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QImage>
+#include <QMutex>
 #include <QQuickPaintedItem>
 #include <QString>
 #include <QUrl>
@@ -46,6 +48,8 @@ private:
 
     EmulatorCore m_core;
     AudioOutput m_audio;
+    mutable QMutex m_frameMutex;
+    QImage m_frontFrame;
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_downloadReply = nullptr;
     QString m_downloadedRomPath;
