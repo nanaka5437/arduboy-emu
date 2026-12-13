@@ -8,6 +8,10 @@ export class AbEmu {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Clear the EEPROM dirty flag after persisting to browser storage.
+     */
+    clearEepromDirty(): void;
+    /**
      * CPU type of the loaded ROM: 0 = ATmega32u4, 1 = ATmega328P.
      */
     cpuType(): number;
@@ -51,8 +55,9 @@ export class AbEmu {
     loadEeprom(data: Uint8Array): void;
     /**
      * Load a ROM by file name + bytes. `.arduboy` archives are unpacked (hex +
-     * FX); anything else is treated as Intel HEX text. The CPU type is
-     * auto-detected from the flash image. Throws on parse failure.
+     * FX), `.elf` binaries are parsed directly, and anything else is treated
+     * as Intel HEX text. The CPU type is auto-detected from the flash image.
+     * Throws on parse failure without disturbing the currently loaded ROM.
      */
     loadFile(name: string, data: Uint8Array): void;
     /**
@@ -110,6 +115,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_abemu_free: (a: number, b: number) => void;
+    readonly abemu_clearEepromDirty: (a: number) => void;
     readonly abemu_cpuType: (a: number) => number;
     readonly abemu_eepromDirty: (a: number) => number;
     readonly abemu_frame: (a: number) => [number, number];

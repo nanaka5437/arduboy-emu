@@ -5,9 +5,10 @@
 # If you later switch to wasm threads / SharedArrayBuffer, uncomment the COOP/COEP
 # block below to enable it.
 
-# Long-cache the immutable, content-hashed build output.
+# Unhashed wasm-pack output (arduboy.js / arduboy_bg.wasm): always revalidate
+# so updates are not pinned for a year behind an immutable cache entry.
 /pkg/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: no-cache
 
 # Always revalidate the shell so updates ship immediately.
 /index.html

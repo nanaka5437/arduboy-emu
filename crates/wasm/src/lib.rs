@@ -41,27 +41,33 @@ impl AbEmu {
     }
 
     /// Load a ROM by file name + bytes. `.arduboy` archives are unpacked (hex +
-    /// FX); anything else is treated as Intel HEX text. The CPU type is
-    /// auto-detected from the flash image. Throws on parse failure.
+    /// FX), `.elf` binaries are parsed directly, and anything else is treated
+    /// as Intel HEX text. The CPU type is auto-detected from the flash image.
+    /// Throws on parse failure without disturbing the currently loaded ROM.
     #[wasm_bindgen(js_name = loadFile)]
     pub fn load_file(&mut self, name: &str, data: &[u8]) -> Result<(), JsValue> {
         let lower = name.to_lowercase();
-        if lower.ends_with(".arduboy") {
+        let next = if lower.ends_with(".arduboy") {
             let ab = arduboy_core::arduboy_file::parse_arduboy(data)
                 .map_err(|e| JsValue::from_str(&e))?;
             let hex = ab
                 .hex
                 .ok_or_else(|| JsValue::from_str("no HEX in .arduboy archive"))?;
-            self.load_hex_str(&hex)?;
+            let mut ard = Self::build_from_hex(&hex)?;
             if let Some(fx) = ab.fx_data {
-                self.ard.load_fx_layout(&fx, ab.fx_save.as_deref());
+                ard.load_fx_layout(&fx, ab.fx_save.as_deref());
             }
-            Ok(())
+            ard
+        } else if lower.ends_with(".elf") || data.starts_with(b"\x7fELF") {
+            Self::build_from_elf(data)?
         } else {
             let hex = std::str::from_utf8(data)
                 .map_err(|_| JsValue::from_str("HEX file is not valid UTF-8 text"))?;
-            self.load_hex_str(hex)
-        }
+            Self::build_from_hex(hex)?
+        };
+        self.ard = next;
+        self.gif = None;
+        Ok(())
     }
 
     /// Load an explicit FX flash image (overrides any archive FX).
@@ -112,6 +118,9 @@ impl AbEmu {
     /// `Float32Array` in JS). Call once per frame, after [`AbEmu::run_frame`].
     #[wasm_bindgen(js_name = renderAudio)]
     pub fn render_audio(&mut self, sample_rate: u32, volume: f32) -> Vec<f32> {
+        if sample_rate == 0 || !volume.is_finite() || volume <= 0.0 {
+            return Vec::new();
+        }
         let mut scratch = std::mem::take(&mut self.audio_scratch);
         self.ard
             .audio_buf
@@ -153,6 +162,12 @@ impl AbEmu {
     #[wasm_bindgen(js_name = eepromDirty)]
     pub fn eeprom_dirty(&self) -> bool {
         self.ard.eeprom_dirty
+    }
+
+    /// Clear the EEPROM dirty flag after persisting to browser storage.
+    #[wasm_bindgen(js_name = clearEepromDirty)]
+    pub fn clear_eeprom_dirty(&mut self) {
+        self.ard.eeprom_dirty = false;
     }
 
     /// TX LED state (active).
@@ -239,19 +254,27 @@ impl AbEmu {
         SCREEN_HEIGHT as u32
     }
 
-    /// Detect the CPU from a HEX string, recreate the core, and load it.
-    fn load_hex_str(&mut self, hex: &str) -> Result<(), JsValue> {
-        let mut tmp = vec![0u8; arduboy_core::FLASH_SIZE];
-        let cpu = if arduboy_core::hex::parse_hex(hex, &mut tmp).is_ok() {
-            detect_cpu_type(&tmp)
-        } else {
-            CpuType::Atmega32u4
-        };
-        self.ard = Arduboy::new_with_cpu(cpu);
-        self.ard
-            .load_hex(hex)
-            .map(|_| ())
-            .map_err(|e| JsValue::from_str(&format!("HEX parse: {}", e)))
+    /// Detect the CPU from a HEX string and build a fresh core with it loaded.
+    fn build_from_hex(hex: &str) -> Result<Arduboy, JsValue> {
+        let mut tmp = vec![0xFFu8; arduboy_core::FLASH_SIZE];
+        arduboy_core::hex::parse_hex(hex, &mut tmp)
+            .map_err(|e| JsValue::from_str(&format!("HEX parse: {}", e)))?;
+        let cpu = detect_cpu_type(&tmp);
+        let mut ard = Arduboy::new_with_cpu(cpu);
+        ard.load_hex(hex)
+            .map_err(|e| JsValue::from_str(&format!("HEX parse: {}", e)))?;
+        Ok(ard)
+    }
+
+    /// Detect the CPU from an ELF binary and build a fresh core with it loaded.
+    fn build_from_elf(data: &[u8]) -> Result<Arduboy, JsValue> {
+        let elf = arduboy_core::elf::parse_elf(data)
+            .map_err(|e| JsValue::from_str(&format!("ELF parse: {}", e)))?;
+        let cpu = detect_cpu_type(&elf.flash);
+        let mut ard = Arduboy::new_with_cpu(cpu);
+        ard.load_elf(data)
+            .map_err(|e| JsValue::from_str(&format!("ELF parse: {}", e)))?;
+        Ok(ard)
     }
 }
 

@@ -6,8 +6,8 @@
 class ArduboyAudio extends AudioWorkletProcessor {
   constructor() {
     super();
-    // ~0.5s of stereo headroom at 48 kHz.
-    this.capacity = 48000;              // frames (stereo pairs)
+    // ~170 ms of stereo headroom at 48 kHz (low latency while absorbing jitter).
+    this.capacity = 8192;               // frames (stereo pairs)
     this.left = new Float32Array(this.capacity);
     this.right = new Float32Array(this.capacity);
     this.readIdx = 0;
@@ -16,9 +16,14 @@ class ArduboyAudio extends AudioWorkletProcessor {
 
     this.port.onmessage = (e) => {
       const data = e.data;             // interleaved L,R Float32Array
+      if (!data || data.length < 2) return;
       const pairs = data.length >> 1;
       for (let i = 0; i < pairs; i++) {
-        if (this.size >= this.capacity) break; // drop on overflow
+        if (this.size >= this.capacity) {
+          // Drop oldest sample on overflow so latency does not stay pinned high.
+          this.readIdx = (this.readIdx + 1) % this.capacity;
+          this.size--;
+        }
         this.left[this.writeIdx] = data[i * 2];
         this.right[this.writeIdx] = data[i * 2 + 1];
         this.writeIdx = (this.writeIdx + 1) % this.capacity;
@@ -29,18 +34,31 @@ class ArduboyAudio extends AudioWorkletProcessor {
 
   process(_inputs, outputs) {
     const out = outputs[0];
+    if (!out || !out[0]) return true;
     const l = out[0];
-    const r = out[1] || out[0];
+    const r = out[1];
     const n = l.length;
-    for (let i = 0; i < n; i++) {
-      if (this.size > 0) {
-        l[i] = this.left[this.readIdx];
-        r[i] = this.right[this.readIdx];
-        this.readIdx = (this.readIdx + 1) % this.capacity;
-        this.size--;
-      } else {
-        l[i] = 0;
-        r[i] = 0;
+    if (r) {
+      for (let i = 0; i < n; i++) {
+        if (this.size > 0) {
+          l[i] = this.left[this.readIdx];
+          r[i] = this.right[this.readIdx];
+          this.readIdx = (this.readIdx + 1) % this.capacity;
+          this.size--;
+        } else {
+          l[i] = 0;
+          r[i] = 0;
+        }
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        if (this.size > 0) {
+          l[i] = 0.5 * (this.left[this.readIdx] + this.right[this.readIdx]);
+          this.readIdx = (this.readIdx + 1) % this.capacity;
+          this.size--;
+        } else {
+          l[i] = 0;
+        }
       }
     }
     return true;
