@@ -686,8 +686,13 @@ impl Arduboy {
         self.led_rx = false;
         self.frame_count = 0;
         self.dbg_spdr_writes = 0;
+        // Fresh audio state, but keep the user's audio preferences.
+        let filters_enabled = self.audio_buf.filters_enabled;
+        let crossfeed = self.audio_buf.crossfeed;
         self.audio_buf = AudioBuffer::new();
         self.audio_buf.bridge_mode = self.cpu_type == CpuType::Atmega32u4;
+        self.audio_buf.filters_enabled = filters_enabled;
+        self.audio_buf.crossfeed = crossfeed;
         // USART0 initial state (328P): UDRE0=1 (ready to transmit)
         if self.cpu_type == CpuType::Atmega328p {
             self.mem.data[0xC0] = 0x20; // UCSR0A: UDRE0=1
