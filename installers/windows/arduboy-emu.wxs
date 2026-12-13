@@ -9,7 +9,7 @@
   <Package Name="Arduboy Emulator"
            Version="0.8.1"
            Manufacturer="arduboy-emu"
-           UpgradeCode="EC22B35C-9B85-4F1C-BFDC-5EDE17AC80DC"
+           UpgradeCode="B8A3F2E1-4D5C-6E7F-8A9B-0C1D2E3F4A5B"
            Scope="perUser"
            InstallerVersion="500">
 

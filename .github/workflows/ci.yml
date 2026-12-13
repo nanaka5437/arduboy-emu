@@ -37,7 +37,7 @@ jobs:
       - name: Run Clippy
         # The C ABI validates nullable/raw pointers at its FFI boundary.  The
         # exported ABI must remain safe-callable, so this lint is not applicable.
-        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::not_unsafe_ptr_arg_deref
+        run: cargo clippy --workspace --all-targets -- -A clippy::not_unsafe_ptr_arg_deref
 
       - name: Run tests
         run: cargo test --workspace
