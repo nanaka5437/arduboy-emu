@@ -19,8 +19,8 @@
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::os::raw::{c_char, c_int, c_uchar, c_uint};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 use arduboy_core::{
@@ -453,13 +453,21 @@ pub extern "C" fn abemu_render_audio(
                 for _ in 0..frame_pairs {
                     let sl = if freq_l > 0.0 {
                         emu.tone_phase_l = (emu.tone_phase_l + freq_l / sr) % 1.0;
-                        if emu.tone_phase_l < 0.5 { amp } else { -amp }
+                        if emu.tone_phase_l < 0.5 {
+                            amp
+                        } else {
+                            -amp
+                        }
                     } else {
                         0.0
                     };
                     let sr_val = if freq_r > 0.0 {
                         emu.tone_phase_r = (emu.tone_phase_r + freq_r / sr) % 1.0;
-                        if emu.tone_phase_r < 0.5 { amp } else { -amp }
+                        if emu.tone_phase_r < 0.5 {
+                            amp
+                        } else {
+                            -amp
+                        }
                     } else {
                         sl
                     };
@@ -757,7 +765,10 @@ pub extern "C" fn abemu_dump_ram(
         Some(e) => e,
         None => return 0,
     };
-    let s = emu.ard.dump_ram(start.min(u16::MAX as u32) as u16, length.min(u16::MAX as u32) as u16);
+    let s = emu.ard.dump_ram(
+        start.min(u16::MAX as u32) as u16,
+        length.min(u16::MAX as u32) as u16,
+    );
     copy_str_out(&s, out, max)
 }
 

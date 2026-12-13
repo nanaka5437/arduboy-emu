@@ -349,7 +349,10 @@ impl Timer16 {
         } else {
             self.top as u32
         };
-        for (ocr, flag) in [(self.ocr_b as u32, &mut self.ocf_b), (self.ocr_c as u32, &mut self.ocf_c)] {
+        for (ocr, flag) in [
+            (self.ocr_b as u32, &mut self.ocf_b),
+            (self.ocr_c as u32, &mut self.ocf_c),
+        ] {
             if counter::hits(old_tcnt as u32, interval, match_top, 0xFFFF, ocr) > 0 {
                 *flag = 1;
             }

@@ -2219,16 +2219,14 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
     // Initial halt — GDB expects the target to be stopped
     loop {
         let regs = arduboy.gdb_regs();
-        let action = session
-            .process_packet(
-                &regs,
-                arduboy.cpu.sreg,
-                arduboy.cpu.sp,
-                arduboy.cpu.pc,
-                &arduboy.mem.flash,
-                &mut arduboy.mem.data,
-            )
-        ;
+        let action = session.process_packet(
+            &regs,
+            arduboy.cpu.sreg,
+            arduboy.cpu.sp,
+            arduboy.cpu.pc,
+            &arduboy.mem.flash,
+            &mut arduboy.mem.data,
+        );
         let action = match action {
             Ok(a) => a,
             Err(e) => {
@@ -2252,7 +2250,8 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
                         }
 
                         // Check emulator breakpoints
-                        if !arduboy.breakpoints.is_empty() && arduboy.breakpoints.contains(&pc_word) {
+                        if !arduboy.breakpoints.is_empty() && arduboy.breakpoints.contains(&pc_word)
+                        {
                             break;
                         }
                     }

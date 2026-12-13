@@ -937,7 +937,9 @@ impl Arduboy {
         self.cpu.pc &= cpu::PC_MASK;
         let pc = self.cpu.pc;
         let word = self.mem.read_program_word(pc as usize);
-        let next_word = self.mem.read_program_word(((pc.wrapping_add(1)) & cpu::PC_MASK) as usize);
+        let next_word = self
+            .mem
+            .read_program_word(((pc.wrapping_add(1)) & cpu::PC_MASK) as usize);
         let (inst, size) = opcodes::decode(word, next_word);
         let asm = disasm::disassemble(inst, pc);
         let cycles = self.execute_inst(inst, size);
@@ -1232,9 +1234,21 @@ impl Arduboy {
                     // Arduboy RX LED (PB0) and common-anode RGB LED (PB5=B, PB6=R, PB7=G)
                     // are active-low and driven when the corresponding DDRB bit is output.
                     self.led_rx = (ddrb & (1 << 0) != 0) && (portb & (1 << 0) == 0);
-                    self.led_rgb.2 = if (ddrb & (1 << 5) != 0) && (portb & (1 << 5) == 0) { 255 } else { 0 };
-                    self.led_rgb.0 = if (ddrb & (1 << 6) != 0) && (portb & (1 << 6) == 0) { 255 } else { 0 };
-                    self.led_rgb.1 = if (ddrb & (1 << 7) != 0) && (portb & (1 << 7) == 0) { 255 } else { 0 };
+                    self.led_rgb.2 = if (ddrb & (1 << 5) != 0) && (portb & (1 << 5) == 0) {
+                        255
+                    } else {
+                        0
+                    };
+                    self.led_rgb.0 = if (ddrb & (1 << 6) != 0) && (portb & (1 << 6) == 0) {
+                        255
+                    } else {
+                        0
+                    };
+                    self.led_rgb.1 = if (ddrb & (1 << 7) != 0) && (portb & (1 << 7) == 0) {
+                        255
+                    } else {
+                        0
+                    };
                 }
                 return;
             }

@@ -236,7 +236,9 @@ impl Timer8 {
         }
 
         self.tcnt_shadow = remainder as u8;
-        self.tick = self.tick.wrapping_add((interval as u64) * (self.prescale as u64));
+        self.tick = self
+            .tick
+            .wrapping_add((interval as u64) * (self.prescale as u64));
     }
 
     /// Update timer state

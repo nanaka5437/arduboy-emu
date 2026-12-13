@@ -130,7 +130,10 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
     let mut flash = vec![0xFFu8; 32768]; // 32KB unprogrammed flash default
     if e_phentsize >= 20 {
         for i in 0..e_phnum {
-            let Some(off) = i.checked_mul(e_phentsize).and_then(|v| e_phoff.checked_add(v)) else {
+            let Some(off) = i
+                .checked_mul(e_phentsize)
+                .and_then(|v| e_phoff.checked_add(v))
+            else {
                 break;
             };
             let Some(ph_end) = off.checked_add(e_phentsize) else {
@@ -185,7 +188,10 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
 
     if e_shentsize >= 40 {
         for i in 0..e_shnum {
-            let Some(sh) = i.checked_mul(e_shentsize).and_then(|v| e_shoff.checked_add(v)) else {
+            let Some(sh) = i
+                .checked_mul(e_shentsize)
+                .and_then(|v| e_shoff.checked_add(v))
+            else {
                 break;
             };
             let Some(sh_end) = sh.checked_add(e_shentsize) else {
@@ -234,7 +240,10 @@ pub fn parse_elf(data: &[u8]) -> Result<ElfFile, String> {
 
         let count = symtab_size / symtab_entsize;
         for i in 0..count {
-            let Some(off) = i.checked_mul(symtab_entsize).and_then(|v| symtab_off.checked_add(v)) else {
+            let Some(off) = i
+                .checked_mul(symtab_entsize)
+                .and_then(|v| symtab_off.checked_add(v))
+            else {
                 break;
             };
             let Some(ent_end) = off.checked_add(symtab_entsize) else {
