@@ -9,7 +9,10 @@
 //! the tricky carry-chain behavior of SBC/SBCI/CPC where the Z flag is
 //! only cleared (never set) to support multi-byte comparisons.
 
-use crate::memory::Memory;
+use crate::memory::{Memory, FLASH_SIZE};
+
+/// 14-bit program counter mask for 32 KB flash (16,384 words).
+pub const PC_MASK: u16 = (FLASH_SIZE / 2 - 1) as u16;
 use crate::opcodes::Instruction;
 use crate::{Arduboy, SPH_ADDR, SPL_ADDR, SREG_ADDR};
 use crate::{SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z};
@@ -30,6 +33,8 @@ pub struct Cpu {
     pub tick: u64,
     /// True when SLEEP instruction has been executed (woken by interrupt)
     pub sleeping: bool,
+    /// True after SEI / SREG I 0->1 so the next instruction executes before any interrupt
+    pub interrupt_delay: bool,
 }
 
 impl Cpu {
@@ -42,6 +47,7 @@ impl Cpu {
             sreg: 0,
             tick: 0,
             sleeping: false,
+            interrupt_delay: false,
         }
     }
 
@@ -139,7 +145,7 @@ pub fn skip_next(cpu: &mut Cpu, mem: &Memory) -> u8 {
         || (nw & 0xFE0E == 0x940E)
         || (nw & 0xFE0F == 0x9000)
         || (nw & 0xFE0F == 0x9200);
-    cpu.pc = cpu.pc.wrapping_add(if is_32 { 2 } else { 1 });
+    cpu.pc = cpu.pc.wrapping_add(if is_32 { 2 } else { 1 }) & PC_MASK;
     if is_32 {
         3
     } else {
@@ -156,7 +162,8 @@ impl Arduboy {
     /// allowing memory-mapped I/O writes to reach peripherals (SPI, timers, etc.)
     /// via [`write_data`](Self::write_data) and [`read_data`](Self::read_data).
     pub fn execute_inst(&mut self, inst: Instruction, size: u8) -> u8 {
-        self.cpu.pc = self.cpu.pc.wrapping_add(size as u16);
+        self.cpu.interrupt_delay = false;
+        self.cpu.pc = self.cpu.pc.wrapping_add(size as u16) & PC_MASK;
 
         match inst {
             Instruction::Nop => 1,
@@ -701,56 +708,56 @@ impl Arduboy {
 
             // -- Branch --
             Instruction::Rjmp { k } => {
-                self.cpu.pc = (self.cpu.pc as i32 + k as i32) as u16;
+                self.cpu.pc = ((self.cpu.pc as i32 + k as i32) as u16) & PC_MASK;
                 2
             }
             Instruction::Rcall { k } => {
                 let ret = self.cpu.pc;
                 self.push_word(ret);
-                self.cpu.pc = (self.cpu.pc as i32 + k as i32) as u16;
+                self.cpu.pc = ((self.cpu.pc as i32 + k as i32) as u16) & PC_MASK;
                 3
             }
             Instruction::Ret => {
-                self.cpu.pc = self.pop_word();
+                self.cpu.pc = self.pop_word() & PC_MASK;
                 4
             }
             Instruction::Reti => {
-                self.cpu.pc = self.pop_word();
+                self.cpu.pc = self.pop_word() & PC_MASK;
                 self.cpu.sreg |= 1 << SREG_I;
                 sync_sreg(&self.cpu, &mut self.mem);
                 4
             }
             Instruction::Jmp { k } => {
-                self.cpu.pc = k as u16;
+                self.cpu.pc = (k as u16) & PC_MASK;
                 3
             }
             Instruction::Call { k } => {
                 let ret = self.cpu.pc;
                 self.push_word(ret);
-                self.cpu.pc = k as u16;
+                self.cpu.pc = (k as u16) & PC_MASK;
                 4
             }
             Instruction::Ijmp => {
-                self.cpu.pc = self.mem.z();
+                self.cpu.pc = self.mem.z() & PC_MASK;
                 2
             }
             Instruction::Icall => {
                 let ret = self.cpu.pc;
                 self.push_word(ret);
-                self.cpu.pc = self.mem.z();
+                self.cpu.pc = self.mem.z() & PC_MASK;
                 3
             }
             Instruction::Eijmp => {
                 // PC ← EIND:Z — EIND only matters for >128KB flash (not applicable here)
                 let z = self.mem.z();
-                self.cpu.pc = z;
+                self.cpu.pc = z & PC_MASK;
                 2
             }
             Instruction::Eicall => {
                 let ret = self.cpu.pc;
                 self.push_word(ret);
                 let z = self.mem.z();
-                self.cpu.pc = z;
+                self.cpu.pc = z & PC_MASK;
                 4
             }
             Instruction::Cpse { d, r } => {
@@ -787,14 +794,14 @@ impl Arduboy {
             }
             Instruction::Brbs { s, k } => {
                 if self.cpu.sreg & (1 << s) != 0 {
-                    self.cpu.pc = (self.cpu.pc as i32 + k as i32) as u16;
+                    self.cpu.pc = ((self.cpu.pc as i32 + k as i32) as u16) & PC_MASK;
                     return 2;
                 }
                 1
             }
             Instruction::Brbc { s, k } => {
                 if self.cpu.sreg & (1 << s) == 0 {
-                    self.cpu.pc = (self.cpu.pc as i32 + k as i32) as u16;
+                    self.cpu.pc = ((self.cpu.pc as i32 + k as i32) as u16) & PC_MASK;
                     return 2;
                 }
                 1
@@ -876,6 +883,9 @@ impl Arduboy {
 
             // -- Status flags --
             Instruction::Sei => {
+                if self.cpu.sreg & (1 << SREG_I) == 0 {
+                    self.cpu.interrupt_delay = true;
+                }
                 self.cpu.sreg |= 1 << SREG_I;
                 sync_sreg(&self.cpu, &mut self.mem);
                 1
@@ -989,22 +999,24 @@ impl Arduboy {
         }
     }
 
-    /// Push a 16-bit word onto the stack (high byte at higher addr)
-    fn push_word(&mut self, val: u16) {
-        self.mem.write_raw(self.cpu.sp, (val >> 8) as u8);
-        self.cpu.sp = self.cpu.sp.wrapping_sub(1);
+    /// Push a 16-bit return address onto the stack per AVR hardware order
+    /// (low byte pushed first at higher address, high byte pushed second at lower address).
+    pub(crate) fn push_word(&mut self, val: u16) {
         self.mem.write_raw(self.cpu.sp, val as u8);
+        self.cpu.sp = self.cpu.sp.wrapping_sub(1);
+        self.mem.write_raw(self.cpu.sp, (val >> 8) as u8);
         self.cpu.sp = self.cpu.sp.wrapping_sub(1);
         self.mem.data[SPH_ADDR as usize] = (self.cpu.sp >> 8) as u8;
         self.mem.data[SPL_ADDR as usize] = self.cpu.sp as u8;
     }
 
-    /// Pop a 16-bit word from the stack
-    fn pop_word(&mut self) -> u16 {
-        self.cpu.sp = self.cpu.sp.wrapping_add(1);
-        let lo = self.mem.read_raw(self.cpu.sp);
+    /// Pop a 16-bit return address from the stack per AVR hardware order
+    /// (high byte popped first, low byte popped second).
+    pub(crate) fn pop_word(&mut self) -> u16 {
         self.cpu.sp = self.cpu.sp.wrapping_add(1);
         let hi = self.mem.read_raw(self.cpu.sp);
+        self.cpu.sp = self.cpu.sp.wrapping_add(1);
+        let lo = self.mem.read_raw(self.cpu.sp);
         self.mem.data[SPH_ADDR as usize] = (self.cpu.sp >> 8) as u8;
         self.mem.data[SPL_ADDR as usize] = self.cpu.sp as u8;
         (hi as u16) << 8 | lo as u16

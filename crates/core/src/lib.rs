@@ -915,13 +915,10 @@ impl Arduboy {
     ///
     /// Used by the debugger for step-by-step execution.
     pub fn step_one(&mut self) -> String {
+        self.cpu.pc &= cpu::PC_MASK;
         let pc = self.cpu.pc;
         let word = self.mem.read_program_word(pc as usize);
-        let next_word = if (pc as usize) + 1 < FLASH_SIZE / 2 {
-            self.mem.read_program_word(pc as usize + 1)
-        } else {
-            0
-        };
+        let next_word = self.mem.read_program_word(((pc.wrapping_add(1)) & cpu::PC_MASK) as usize);
         let (inst, size) = opcodes::decode(word, next_word);
         let asm = disasm::disassemble(inst, pc);
         let cycles = self.execute_inst(inst, size);
@@ -929,7 +926,7 @@ impl Arduboy {
         // Update peripherals after each step
         self.flush_spi();
         self.update_peripherals();
-        format!("0x{:04X}: {}", pc * 2, asm)
+        format!("0x{:04X}: {}", (pc as u32) * 2, asm)
     }
 
     /// Disassemble the instruction at the current PC without executing it.
@@ -943,7 +940,7 @@ impl Arduboy {
         };
         let (inst, _) = opcodes::decode(word, next_word);
         let asm = disasm::disassemble(inst, pc);
-        format!("0x{:04X}: {}", pc * 2, asm)
+        format!("0x{:04X}: {}", (pc as u32) * 2, asm)
     }
 
     /// Format a register dump string with R0-R31, SP, PC, SREG.
@@ -957,7 +954,7 @@ impl Arduboy {
         }
         s.push_str(&format!(
             "\nPC={:04X} SP={:04X} SREG={} (0x{:02X})",
-            self.cpu.pc * 2,
+            (self.cpu.pc as u32) * 2,
             self.cpu.sp,
             disasm::format_sreg(self.cpu.sreg),
             self.cpu.sreg
@@ -1072,9 +1069,11 @@ impl Arduboy {
         if let Some(v) = self.timer1.read(addr, self.cpu.tick, &self.mem.data) {
             return v;
         }
-        // Timer3 reads
-        if let Some(v) = self.timer3.read(addr, self.cpu.tick, &self.mem.data) {
-            return v;
+        // Timer3 reads (ATmega32u4 only)
+        if self.cpu_type == CpuType::Atmega32u4 {
+            if let Some(v) = self.timer3.read(addr, self.cpu.tick, &self.mem.data) {
+                return v;
+            }
         }
         // Timer4 reads (ATmega32u4 only)
         if self.cpu_type == CpuType::Atmega32u4 {
@@ -1368,6 +1367,9 @@ impl Arduboy {
                 return;
             }
             SREG_ADDR => {
+                if (self.cpu.sreg & (1 << SREG_I) == 0) && (value & (1 << SREG_I) != 0) {
+                    self.cpu.interrupt_delay = true;
+                }
                 self.cpu.sreg = value;
                 if a < self.mem.data.len() {
                     self.mem.data[a] = value;
@@ -1397,10 +1399,11 @@ impl Arduboy {
         {
             return;
         }
-        // Timer3 writes
-        if self
-            .timer3
-            .write(addr, value, old, &mut self.mem.data, self.cpu.tick)
+        // Timer3 writes (ATmega32u4 only)
+        if self.cpu_type == CpuType::Atmega32u4
+            && self
+                .timer3
+                .write(addr, value, old, &mut self.mem.data, self.cpu.tick)
         {
             return;
         }
@@ -1635,7 +1638,19 @@ impl Arduboy {
 
     /// Write a bit in data space
     pub fn write_bit(&mut self, addr: u16, bit: u8, bvalue: bool) {
-        // addr is already in data space (decoder adds 0x20 for CBI/SBI)
+        // addr is already in data space (decoder adds 0x20 for CBI/SBI).
+        // PINx toggle registers and write-1-to-clear interrupt flag registers
+        // must NOT perform a read-modify-write, otherwise other 1-bits are toggled/cleared.
+        let is_w1_action = matches!(
+            addr,
+            0x23 | 0x26 | 0x29 | 0x2C | 0x2F | 0x35..=0x39 | 0x3B | 0x3C
+        );
+        if is_w1_action {
+            if bvalue {
+                self.write_data(addr, 1 << bit);
+            }
+            return;
+        }
         let val = self.read_data(addr);
         let new_val = if bvalue {
             val | (1 << bit)
@@ -1778,83 +1793,91 @@ impl Arduboy {
         }
     }
 
-    /// Update all peripherals and handle interrupts
+    /// Update all peripherals and handle interrupts.
+    ///
+    /// All active peripherals advance first so an early interrupt never
+    /// starves downstream timers, ADC, or the watchdog. At most one pending
+    /// interrupt is dispatched afterward.
     fn update_peripherals(&mut self) {
-        let ie = self.cpu.sreg & (1 << SREG_I) != 0;
+        let ie = (self.cpu.sreg & (1 << SREG_I) != 0) && !self.cpu.interrupt_delay;
         let tick = self.cpu.tick;
 
-        // Flush SPI to display
+        // 1. Advance all peripherals unconditionally
         self.flush_spi();
-
-        // Timer0
         self.timer0.update(tick, &mut self.mem.data);
-        if ie {
-            if let Some(vec_addr) = self.timer0.check_interrupt() {
-                self.cpu.sleeping = false;
-                self.do_interrupt(vec_addr);
-                return;
-            }
-        }
-
-        // Timer1
         self.timer1.update(tick, &mut self.mem.data);
-        if ie {
-            if let Some(vec_addr) = self.timer1.check_interrupt() {
-                self.cpu.sleeping = false;
-                self.do_interrupt(vec_addr);
-                return;
-            }
-        }
-
-        // Timer3 (ATmega32u4 only)
         if self.cpu_type == CpuType::Atmega32u4 {
             self.timer3.update(tick, &mut self.mem.data);
-            if ie {
-                if let Some(vec_addr) = self.timer3.check_interrupt() {
-                    self.cpu.sleeping = false;
-                    self.do_interrupt(vec_addr);
-                    return;
-                }
-            }
-        }
-
-        // Timer4 (ATmega32u4 only)
-        if self.cpu_type == CpuType::Atmega32u4 {
             self.timer4.update(tick, &mut self.mem.data);
-            if ie {
-                if let Some(vec_addr) = self.timer4.check_interrupt() {
-                    self.cpu.sleeping = false;
-                    self.do_interrupt(vec_addr);
-                    return;
-                }
-            }
-        }
-
-        // Timer2 (ATmega328P only)
-        if self.cpu_type == CpuType::Atmega328p {
+        } else {
             self.timer2.update(tick, &mut self.mem.data);
-            if ie {
-                if let Some(vec_addr) = self.timer2.check_interrupt() {
-                    self.cpu.sleeping = false;
-                    self.do_interrupt(vec_addr);
-                    return;
-                }
+        }
+        self.adc.update(&mut self.rng_state);
+
+        match self.watchdog.update(tick, &mut self.mem.data) {
+            peripherals::WatchdogEvent::Reset => {
+                // Watchdog system reset: restart the MCU and latch WDRF so the
+                // sketch can tell the reset came from the watchdog.
+                self.reset();
+                self.mem.data[MCUSR_ADDR as usize] |= 1 << WDRF_BIT;
+                self.did_reset = true;
+                return;
             }
+            peripherals::WatchdogEvent::None => {}
         }
 
-        // SPI
-        if ie {
-            if let Some(vec_addr) = self.spi.check_interrupt() {
+        // 2. Dispatch at most one pending interrupt in hardware priority order
+        if !ie {
+            return;
+        }
+
+        if let Some(vec_addr) = self.watchdog.take_interrupt(true) {
+            self.cpu.sleeping = false;
+            self.do_interrupt(vec_addr);
+            return;
+        }
+
+        if self.cpu_type == CpuType::Atmega328p {
+            if let Some(vec_addr) = self.timer2.check_interrupt() {
                 self.cpu.sleeping = false;
                 self.do_interrupt(vec_addr);
                 return;
             }
+        }
+
+        if let Some(vec_addr) = self.timer1.check_interrupt() {
+            self.cpu.sleeping = false;
+            self.do_interrupt(vec_addr);
+            return;
+        }
+
+        if let Some(vec_addr) = self.timer0.check_interrupt() {
+            self.cpu.sleeping = false;
+            self.do_interrupt(vec_addr);
+            return;
+        }
+
+        if let Some(vec_addr) = self.spi.check_interrupt() {
+            let mapped = if self.cpu_type == CpuType::Atmega328p {
+                peripherals::INT_328P_SPI
+            } else {
+                vec_addr
+            };
+            self.cpu.sleeping = false;
+            self.do_interrupt(mapped);
+            return;
         }
 
         // USART0 interrupts (328P only — 32u4 uses USB serial)
-        if ie && self.cpu_type == CpuType::Atmega328p {
+        if self.cpu_type == CpuType::Atmega328p {
             let ucsr0a = self.mem.data[0xC0];
             let ucsr0b = self.mem.data[0xC1];
+            // RX Complete interrupt: RXCIE0(bit7) && RXC0(bit7)
+            if (ucsr0b & 0x80 != 0) && (ucsr0a & 0x80 != 0) {
+                self.cpu.sleeping = false;
+                self.do_interrupt(peripherals::INT_328P_USART_RX);
+                return;
+            }
             // UDRE interrupt: UDRIE0(bit5) && UDRE0(bit5)
             if (ucsr0b & 0x20 != 0) && (ucsr0a & 0x20 != 0) {
                 self.cpu.sleeping = false;
@@ -1869,57 +1892,42 @@ impl Arduboy {
                 self.do_interrupt(peripherals::INT_328P_USART_TX);
                 return;
             }
-            // RX Complete interrupt: RXCIE0(bit7) && RXC0(bit7)
-            if (ucsr0b & 0x80 != 0) && (ucsr0a & 0x80 != 0) {
-                self.cpu.sleeping = false;
-                self.do_interrupt(peripherals::INT_328P_USART_RX);
-                return;
-            }
         }
 
-        // ADC
-        self.adc.update(&mut self.rng_state);
-        if ie {
-            if let Some(vec_addr) = self.adc.check_interrupt() {
+        if let Some(vec_addr) = self.adc.check_interrupt() {
+            let mapped = if self.cpu_type == CpuType::Atmega328p {
+                peripherals::INT_328P_ADC
+            } else {
+                vec_addr
+            };
+            self.cpu.sleeping = false;
+            self.do_interrupt(mapped);
+            return;
+        }
+
+        if self.cpu_type == CpuType::Atmega32u4 {
+            if let Some(vec_addr) = self.timer3.check_interrupt() {
                 self.cpu.sleeping = false;
                 self.do_interrupt(vec_addr);
                 return;
             }
-        }
-
-        // Watchdog
-        match self.watchdog.update(tick, &mut self.mem.data) {
-            peripherals::WatchdogEvent::Reset => {
-                // Watchdog system reset: restart the MCU and latch WDRF so the
-                // sketch can tell the reset came from the watchdog.
-                self.reset();
-                self.mem.data[MCUSR_ADDR as usize] |= 1 << WDRF_BIT;
-                self.did_reset = true;
+            if let Some(vec_addr) = self.timer4.check_interrupt() {
+                self.cpu.sleeping = false;
+                self.do_interrupt(vec_addr);
                 return;
             }
-            peripherals::WatchdogEvent::None => {}
-        }
-        if let Some(vec_addr) = self.watchdog.take_interrupt(ie) {
-            self.cpu.sleeping = false;
-            self.do_interrupt(vec_addr);
         }
     }
 
     /// Execute an interrupt: push PC, jump to vector
     fn do_interrupt(&mut self, vector: u16) {
         let pc = self.cpu.pc;
-        // Push return address (same order as push_word/CALL)
-        self.mem.data[self.cpu.sp as usize] = (pc >> 8) as u8;
-        self.cpu.sp = self.cpu.sp.wrapping_sub(1);
-        self.mem.data[self.cpu.sp as usize] = pc as u8;
-        self.cpu.sp = self.cpu.sp.wrapping_sub(1);
-        // Sync SP to memory registers
-        self.mem.data[SPH_ADDR as usize] = (self.cpu.sp >> 8) as u8;
-        self.mem.data[SPL_ADDR as usize] = self.cpu.sp as u8;
+        // Push return address using bounds-checked AVR stack byte order
+        self.push_word(pc);
         // Disable interrupts
         self.cpu.sreg &= !(1 << SREG_I);
         self.mem.data[SREG_ADDR as usize] = self.cpu.sreg;
-        self.cpu.pc = vector;
+        self.cpu.pc = vector & cpu::PC_MASK;
         self.cpu.tick += 5;
     }
 
