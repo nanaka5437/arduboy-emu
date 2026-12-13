@@ -206,7 +206,7 @@ fn ssd1306_golden_framebuffer() {
 }
 
 // Captured from the emulator; frozen as the regression golden.
-const GOLDEN_HASH: u64 = 0x0133_CD73_A7AA_4DC5;
+const GOLDEN_HASH: u64 = 0x19D4_04EB_B43E_CE45;
 
 #[test]
 fn pcd8544_golden_framebuffer() {

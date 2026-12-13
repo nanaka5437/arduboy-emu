@@ -62,19 +62,22 @@ impl Pcd8544 {
         self.dbg_cmd_count += 1;
 
         if self.extended_mode {
-            // Extended instruction set (H=1)
+            // Extended instruction set (H=1): check highest command bits first
             if byte & 0x80 != 0 {
                 // Set Vop (contrast): 0x80 | Vop[6:0]
-                // Just ignore contrast setting
-            } else if byte & 0x04 != 0 {
-                // Temperature control: 0x04 | TC[1:0]
-            } else if byte & 0x10 != 0 {
-                // LCD bias system: 0x10 | BS[2:0]
             } else if byte & 0x20 != 0 {
-                // Function set (also available in extended mode)
-                self.power_down = byte & 0x04 != 0;
+                // Function set (also available in extended mode): 0x20 | PD | V | H
+                let pd = byte & 0x04 != 0;
+                if pd != self.power_down {
+                    self.power_down = pd;
+                    self.dirty = true;
+                }
                 self.vertical_addressing = byte & 0x02 != 0;
                 self.extended_mode = byte & 0x01 != 0;
+            } else if byte & 0x10 != 0 {
+                // LCD bias system: 0x10 | BS[2:0]
+            } else if byte & 0x04 != 0 {
+                // Temperature control: 0x04 | TC[1:0]
             }
         } else {
             // Basic instruction set (H=0)
@@ -92,7 +95,11 @@ impl Pcd8544 {
                 }
             } else if byte & 0x20 != 0 {
                 // Function set: 0x20 | PD | V | H
-                self.power_down = byte & 0x04 != 0;
+                let pd = byte & 0x04 != 0;
+                if pd != self.power_down {
+                    self.power_down = pd;
+                    self.dirty = true;
+                }
                 self.vertical_addressing = byte & 0x02 != 0;
                 self.extended_mode = byte & 0x01 != 0;
             } else if byte & 0x08 != 0 {
@@ -101,6 +108,7 @@ impl Pcd8544 {
                 let e = byte & 1;
                 self.display_mode = (d << 2) | e;
                 // 0b000=blank, 0b001=all on, 0b100=normal, 0b101=inverse
+                self.dirty = true;
             }
             // NOP for other commands
         }
@@ -161,13 +169,22 @@ impl Pcd8544 {
             self.framebuffer[i + 3] = 0xFF;
         }
 
+        // Power down or blank mode leaves the screen cleared
+        if self.power_down || self.display_mode == 0 {
+            return;
+        }
+        let all_on = self.display_mode == 1;
+
         // Render PCD8544 VRAM
         for page in 0..PCD_PAGES {
             for col in 0..PCD_WIDTH {
                 let vbyte = self.vram[page * PCD_WIDTH + col];
                 for bit in 0..8u8 {
-                    let pixel_on = ((vbyte >> bit) & 1) != 0;
-                    let pixel_on = pixel_on ^ inverse;
+                    let pixel_on = if all_on {
+                        true
+                    } else {
+                        (((vbyte >> bit) & 1) != 0) ^ inverse
+                    };
                     let sx = off_x + col;
                     let sy = off_y + page * 8 + bit as usize;
                     if sx < SCREEN_WIDTH && sy < SCREEN_HEIGHT {
@@ -209,8 +226,8 @@ impl Pcd8544 {
         self.framebuffer[..fb_len].copy_from_slice(&s.framebuffer[..fb_len]);
         let vram_len = s.vram.len().min(self.vram.len());
         self.vram[..vram_len].copy_from_slice(&s.vram[..vram_len]);
-        self.x_addr = s.x_addr;
-        self.y_addr = s.y_addr;
+        self.x_addr = s.x_addr.min((PCD_WIDTH - 1) as u8);
+        self.y_addr = s.y_addr.min((PCD_PAGES - 1) as u8);
         self.extended_mode = s.extended_mode;
         self.display_mode = s.display_mode;
         self.power_down = s.power_down;
