@@ -8,6 +8,8 @@
 //! Handles overflow and compare-match A/B interrupts.
 
 /// Memory-mapped register addresses for a 16-bit timer instance.
+use super::counter;
+
 #[derive(Debug, Clone)]
 pub struct Timer16Addrs {
     pub tifr: u16,
@@ -150,7 +152,7 @@ impl Timer16 {
             3 => 64,
             4 => 256,
             5 => 1024,
-            _ => 1,
+            _ => 0,
         };
     }
 
@@ -237,11 +239,13 @@ impl Timer16 {
         }
         if addr == self.addrs.tcnth {
             self.tcnt = (self.tcnt & 0xFF) | ((value as u16) << 8);
+            self.tick = tick;
             data[addr as usize] = value;
             return true;
         }
         if addr == self.addrs.tcntl {
             self.tcnt = (self.tcnt & 0xFF00) | value as u16;
+            self.tick = tick;
             data[addr as usize] = value;
             return true;
         }
@@ -258,10 +262,16 @@ impl Timer16 {
 
     pub fn read(&mut self, addr: u16, tick: u64, _data: &[u8]) -> Option<u8> {
         if addr == self.addrs.tifr {
+            let ocf_c_bit = if self.int_compc != 0 {
+                ((self.ocf_c.min(1)) as u8) << 3
+            } else {
+                0
+            };
             return Some(
                 ((self.tov.min(1)) as u8)
                     | (((self.ocf_a.min(1)) as u8) << 1)
-                    | (((self.ocf_b.min(1)) as u8) << 2),
+                    | (((self.ocf_b.min(1)) as u8) << 2)
+                    | ocf_c_bit,
             );
         }
         if addr == self.addrs.tccr_c {
@@ -320,28 +330,29 @@ impl Timer16 {
                 self.tcnt = total as u16;
             }
         } else {
-            // Non-CTC modes: free-running counter
-            let cnt = old_tcnt as u32 + interval;
-            self.tcnt = (cnt & 0xFFFF) as u16;
-
-            // Compare match flags (unconditional — not gated on interrupt enable).
-            // The OCIEn bits only control whether the interrupt fires, not the flag.
-            if self.ocr_a > 0 && old_tcnt < self.ocr_a && cnt as u16 >= self.ocr_a {
-                self.ocf_a = 1;
-            }
-
-            // Overflow
-            if cnt > self.top as u32 {
+            // Non-CTC modes: wrap at TOP (8/9/10/16-bit), or at 0xFFFF first
+            // if TOP was lowered below the running count.
+            let top = self.top as u32;
+            let (cnt, wraps) = counter::advance(old_tcnt as u32, interval, top, 0xFFFF);
+            if wraps > 0 {
                 self.tov = 1;
             }
+            self.tcnt = cnt as u16;
+            if counter::hits(old_tcnt as u32, interval, top, 0xFFFF, self.ocr_a as u32) > 0 {
+                self.ocf_a = 1;
+            }
         }
 
-        // Compare match B/C flags (unconditional)
-        if self.ocr_b > 0 && old_tcnt < self.ocr_b && self.tcnt >= self.ocr_b {
-            self.ocf_b = 1;
-        }
-        if self.ocr_c > 0 && old_tcnt < self.ocr_c && self.tcnt >= self.ocr_c {
-            self.ocf_c = 1;
+        // Wrap-aware compare match B/C flags (unconditional)
+        let match_top = if self.ctc {
+            self.ocr_a as u32
+        } else {
+            self.top as u32
+        };
+        for (ocr, flag) in [(self.ocr_b as u32, &mut self.ocf_b), (self.ocr_c as u32, &mut self.ocf_c)] {
+            if counter::hits(old_tcnt as u32, interval, match_top, 0xFFFF, ocr) > 0 {
+                *flag = 1;
+            }
         }
     }
 
@@ -361,7 +372,7 @@ impl Timer16 {
             self.ocf_b = self.ocf_b.saturating_sub(1);
             return Some(self.int_compb);
         }
-        if self.ocf_c > 0 && self.ocie_c {
+        if self.ocf_c > 0 && self.ocie_c && self.int_compc != 0 {
             self.ocf_c = self.ocf_c.saturating_sub(1);
             return Some(self.int_compc);
         }

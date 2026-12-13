@@ -7,6 +7,8 @@
 //! Reusable for Timer0 (both ATmega32u4 and ATmega328P) and Timer2 (ATmega328P)
 //! by providing appropriate register addresses and interrupt vectors.
 
+use super::counter;
+
 #[derive(Debug, Clone)]
 pub struct Timer8Addrs {
     pub tifr: u16,
@@ -141,6 +143,8 @@ impl Timer8 {
             return true;
         }
         if addr == self.addrs.tccr_b {
+            // Flush elapsed ticks under the previous prescaler before switching.
+            self.advance(tick);
             let was_stopped = self.prescale == 0;
             self.wgm02 = value & 8 != 0;
             self.cs = value & 7;
@@ -173,6 +177,7 @@ impl Timer8 {
         if addr == self.addrs.tcnt {
             data[addr as usize] = value;
             self.tcnt_shadow = value;
+            self.tick = tick;
             return true;
         }
         false
@@ -188,46 +193,18 @@ impl Timer8 {
             );
         }
         if addr == self.addrs.tcnt {
-            self.do_update(tick, data);
+            let _ = data;
+            self.advance(tick);
             return Some(self.tcnt_shadow);
         }
         None
     }
 
-    fn do_update(&mut self, tick: u64, _data: &[u8]) {
+    /// Advance internal counter, flags, and `self.tick` atomically.
+    fn advance(&mut self, tick: u64) {
         if self.prescale == 0 {
             return;
         }
-        let ticks_since = tick.wrapping_sub(self.tick);
-        let interval = (ticks_since / self.prescale as u64) as u32;
-        if interval == 0 {
-            return;
-        }
-
-        let top = if self.mode == 2 || self.mode == 7 {
-            if self.ocr0a > 0 {
-                self.ocr0a as u32
-            } else {
-                0xFF
-            }
-        } else {
-            0xFF
-        };
-
-        let new_cnt = self.tcnt_shadow as u32 + interval;
-        self.tcnt_shadow = if top > 0 {
-            (new_cnt % (top + 1)) as u8
-        } else {
-            new_cnt as u8
-        };
-    }
-
-    /// Update timer state
-    pub fn update(&mut self, tick: u64, data: &mut [u8]) {
-        if self.prescale == 0 {
-            return;
-        }
-
         let ticks_since = tick.wrapping_sub(self.tick);
         let interval = (ticks_since / self.prescale as u64) as u32;
         if interval == 0 {
@@ -235,58 +212,37 @@ impl Timer8 {
         }
 
         let old_cnt = self.tcnt_shadow as u32;
-        let new_cnt = old_cnt + interval;
-
-        // WGM mode determines TOP value
-        let top = if self.mode == 2 || self.mode == 7 {
-            // CTC mode (WGM=010) or Fast PWM with OCRA top (WGM=111)
-            if self.ocr0a > 0 {
-                self.ocr0a as u32
-            } else {
-                0xFF
-            }
+        let top: u32 = if self.mode == 2 || self.mode == 7 {
+            self.ocr0a as u32
         } else {
-            0xFF // Normal mode
+            0xFF
         };
+        let (remainder, overflows) = counter::advance(old_cnt, interval, top, 0xFF);
 
-        // Count overflows/compare matches
-        if top > 0 {
-            let total_counts = new_cnt;
-            let overflows = total_counts / (top + 1);
-            let remainder = total_counts % (top + 1);
-
-            if overflows > 0 {
-                self.dbg_ovf_count += overflows;
-                if self.mode == 2 || self.mode == 7 {
-                    // CTC: compare match fires, TOV fires at MAX
-                    self.ocf0a = self.ocf0a.saturating_add(overflows);
-                }
-                // TOV fires at MAX (0xFF overflow) in all modes except CTC-only
-                // In modes 0, 3 (Normal, Fast PWM with TOP=MAX), TOV fires on overflow
-                if self.mode != 2 {
-                    self.tov0 = self.tov0.saturating_add(overflows);
-                }
-                // Check if we crossed compare match B
-                if self.ocr0b > 0 && remainder >= self.ocr0b as u32 && old_cnt < self.ocr0b as u32 {
-                    self.ocf0b = self.ocf0b.saturating_add(1);
-                }
-            } else {
-                // No overflow but may cross compare match
-                if old_cnt < self.ocr0a as u32 && new_cnt >= self.ocr0a as u32 && self.ocr0a > 0 {
-                    self.ocf0a = self.ocf0a.saturating_add(1);
-                }
-                if old_cnt < self.ocr0b as u32 && new_cnt >= self.ocr0b as u32 && self.ocr0b > 0 {
-                    self.ocf0b = self.ocf0b.saturating_add(1);
-                }
+        if overflows > 0 {
+            self.dbg_ovf_count = self.dbg_ovf_count.saturating_add(overflows);
+            if self.mode != 2 {
+                self.tov0 = self.tov0.saturating_add(overflows);
             }
-
-            self.tcnt_shadow = remainder as u8;
-        } else {
-            self.tcnt_shadow = new_cnt as u8;
         }
 
+        let matches_a = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0a as u32);
+        if matches_a > 0 {
+            self.ocf0a = self.ocf0a.saturating_add(matches_a);
+        }
+        let matches_b = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0b as u32);
+        if matches_b > 0 {
+            self.ocf0b = self.ocf0b.saturating_add(matches_b);
+        }
+
+        self.tcnt_shadow = remainder as u8;
+        self.tick = self.tick.wrapping_add((interval as u64) * (self.prescale as u64));
+    }
+
+    /// Update timer state
+    pub fn update(&mut self, tick: u64, data: &mut [u8]) {
+        self.advance(tick);
         data[self.addrs.tcnt as usize] = self.tcnt_shadow;
-        self.tick += (interval as u64) * (self.prescale as u64);
     }
 
     /// Check for pending interrupts. Returns vector address if interrupt fires.

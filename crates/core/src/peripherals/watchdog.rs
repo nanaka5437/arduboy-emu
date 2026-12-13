@@ -121,10 +121,9 @@ impl Watchdog {
         let new_wdp = ((value >> 2) & 0x08) | (value & 0x07);
 
         // WDE may be set at any time. Clearing WDE or changing WDP requires the
-        // change-enable window — either opened by a previous WDCE write or by
-        // this write setting WDCE itself.
-        let allow_change = self.change_enabled || want_wdce;
-        if allow_change {
+        // change-enable window to have been opened by a prior WDCE write;
+        // the arming write itself (WDCE=1, WDE=1) must not overwrite WDP.
+        if self.change_enabled {
             self.wde = new_wde;
             self.wdp = new_wdp;
         } else if new_wde {
