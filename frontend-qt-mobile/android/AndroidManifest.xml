@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.nanamitm.arduboyemu"
+    package="io.github.nanaka5437.arduboyemu"
     android:installLocation="auto"
     android:versionCode="1"
     android:versionName="1.0">
@@ -22,7 +22,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Arduboy Emulator">
         <activity
-            android:name="io.github.nanamitm.arduboyemu.ArduboyActivity"
+            android:name="io.github.nanaka5437.arduboyemu.ArduboyActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:exported="true"
             android:label="Arduboy Emulator"

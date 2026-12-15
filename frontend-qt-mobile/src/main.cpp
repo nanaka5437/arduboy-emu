@@ -41,7 +41,7 @@ int main(int argc, char *argv[]) {
         if (!emulator)
             return;
         const QJniObject value = QJniObject::callStaticObjectMethod(
-            "io/github/nanamitm/arduboyemu/ArduboyActivity",
+            "io/github/nanaka5437/arduboyemu/ArduboyActivity",
             "takePendingRomUrl", "()Ljava/lang/String;");
         if (value.isValid()) {
             const QString url = value.toString();

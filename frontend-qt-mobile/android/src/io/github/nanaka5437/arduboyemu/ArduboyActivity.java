@@ -1,4 +1,4 @@
-package io.github.nanamitm.arduboyemu;
+package io.github.nanaka5437.arduboyemu;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
