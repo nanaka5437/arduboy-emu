@@ -35,6 +35,7 @@ pub struct Timer16Addrs {
     pub int_compc: u16,
 }
 
+#[derive(Clone)]
 pub struct Timer16 {
     addrs: Timer16Addrs,
     tick: u64,

@@ -12,6 +12,7 @@ const SPCR: u16 = 0x4C; // SPI Control Register
 const SPSR: u16 = 0x4D; // SPI Status Register
 const SPDR: u16 = 0x4E; // SPI Data Register
 
+#[derive(Clone)]
 pub struct Spi {
     pub spif: bool,
     pub wcol: bool,

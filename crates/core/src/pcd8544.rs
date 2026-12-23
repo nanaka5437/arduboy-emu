@@ -13,6 +13,7 @@ const PCD_HEIGHT: usize = 48;
 const PCD_PAGES: usize = 6; // 48 / 8
 
 /// PCD8544 84x48 monochrome LCD display controller (Nokia 5110)
+#[derive(Clone)]
 pub struct Pcd8544 {
     pub framebuffer: [u8; FB_SIZE],
     /// Internal video RAM (84 * 6 = 504 bytes)

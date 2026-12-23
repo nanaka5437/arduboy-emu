@@ -5,6 +5,7 @@
 //! immediately reports lock (PLOCK=1) since there is no real oscillator to wait for.
 
 /// PLL Control register at 0x49
+#[derive(Clone)]
 pub struct Pll {
     pub pindiv: bool,
     pub plle: bool,

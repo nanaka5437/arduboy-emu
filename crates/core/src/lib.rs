@@ -2076,10 +2076,7 @@ impl Arduboy {
 
     /// Save current state as a snapshot (for rewind).
     pub fn save_snapshot(&self) -> snapshot::Snapshot {
-        let fb = match self.display_type {
-            DisplayType::Pcd8544 => self.pcd8544.framebuffer.clone(),
-            _ => self.display.framebuffer.clone(),
-        };
+        let is_pcd = self.display_type == DisplayType::Pcd8544;
         snapshot::Snapshot {
             pc: self.cpu.pc,
             sp: self.cpu.sp,
@@ -2088,12 +2085,51 @@ impl Arduboy {
             sleeping: self.cpu.sleeping,
             data: self.mem.data.clone(),
             eeprom: self.mem.eeprom.clone(),
-            framebuffer: fb.to_vec(),
             frame: self.frame_count,
+            machine: Box::new(snapshot::MachineState {
+                timer0: self.timer0.clone(),
+                timer1: self.timer1.clone(),
+                timer2: self.timer2.clone(),
+                timer3: self.timer3.clone(),
+                timer4: self.timer4.clone(),
+                watchdog: self.watchdog.clone(),
+                spi: self.spi.clone(),
+                pll: self.pll.clone(),
+                adc: self.adc.clone(),
+                interrupt_delay: self.cpu.interrupt_delay,
+                display: (!is_pcd).then(|| self.display.clone()),
+                pcd8544: is_pcd.then(|| self.pcd8544.clone()),
+                display_type: self.display_type,
+                pcd_bits: (self.pcd_cs_bit, self.pcd_dc_bit),
+                fx: self.fx_flash.protocol_state(),
+                fx_cs_prev: self.fx_cs_prev,
+                spdr_in: self.spdr_in,
+                rng_state: self.rng_state,
+                usb: (self.usb_uenum, self.usb_configured),
+                leds: (self.led_rgb, self.led_tx, self.led_rx),
+                speakers: [
+                    (
+                        self.speaker_prev_pc6,
+                        self.speaker_last_edge,
+                        self.speaker_half_period,
+                        self.speaker_last_active,
+                    ),
+                    (
+                        self.speaker2_prev,
+                        self.speaker2_last_edge,
+                        self.speaker2_half_period,
+                        self.speaker2_last_active,
+                    ),
+                ],
+                audio_levels: (self.audio_buf.left.level, self.audio_buf.right.level),
+            }),
         }
     }
 
     /// Restore state from a snapshot (rewind).
+    ///
+    /// The timers keep absolute cycle timestamps, so they have to go back in time
+    /// together with the CPU's cycle counter.
     pub fn restore_snapshot(&mut self, snap: &snapshot::Snapshot) {
         self.cpu.pc = snap.pc;
         self.cpu.sp = snap.sp;
@@ -2103,18 +2139,54 @@ impl Arduboy {
         let len = snap.data.len().min(self.mem.data.len());
         self.mem.data[..len].copy_from_slice(&snap.data[..len]);
         let elen = snap.eeprom.len().min(self.mem.eeprom.len());
-        self.mem.eeprom[..elen].copy_from_slice(&snap.eeprom[..elen]);
-        match self.display_type {
-            DisplayType::Pcd8544 => {
-                let flen = snap.framebuffer.len().min(self.pcd8544.framebuffer.len());
-                self.pcd8544.framebuffer[..flen].copy_from_slice(&snap.framebuffer[..flen]);
-            }
-            _ => {
-                let flen = snap.framebuffer.len().min(self.display.framebuffer.len());
-                self.display.framebuffer[..flen].copy_from_slice(&snap.framebuffer[..flen]);
-            }
+        if self.mem.eeprom[..elen] != snap.eeprom[..elen] {
+            // The rewound contents differ from what the frontend last persisted.
+            self.eeprom_dirty = true;
+            self.mem.eeprom[..elen].copy_from_slice(&snap.eeprom[..elen]);
         }
         self.frame_count = snap.frame;
+
+        let m = (*snap.machine).clone();
+        self.timer0 = m.timer0;
+        self.timer1 = m.timer1;
+        self.timer2 = m.timer2;
+        self.timer3 = m.timer3;
+        self.timer4 = m.timer4;
+        self.watchdog = m.watchdog;
+        self.spi = m.spi;
+        self.pll = m.pll;
+        self.adc = m.adc;
+        self.cpu.interrupt_delay = m.interrupt_delay;
+        self.display = m.display.unwrap_or_else(Ssd1306::new);
+        self.pcd8544 = m.pcd8544.unwrap_or_else(pcd8544::Pcd8544::new);
+        self.display_type = m.display_type;
+        (self.pcd_cs_bit, self.pcd_dc_bit) = m.pcd_bits;
+        self.fx_flash.set_protocol_state(m.fx);
+        self.fx_cs_prev = m.fx_cs_prev;
+        self.spdr_in = m.spdr_in;
+        self.rng_state = m.rng_state;
+        (self.usb_uenum, self.usb_configured) = m.usb;
+        (self.led_rgb, self.led_tx, self.led_rx) = m.leds;
+        (
+            self.speaker_prev_pc6,
+            self.speaker_last_edge,
+            self.speaker_half_period,
+            self.speaker_last_active,
+        ) = m.speakers[0];
+        (
+            self.speaker2_prev,
+            self.speaker2_last_edge,
+            self.speaker2_half_period,
+            self.speaker2_last_active,
+        ) = m.speakers[1];
+        self.audio_buf.left.level = m.audio_levels.0;
+        self.audio_buf.right.level = m.audio_levels.1;
+
+        // Drop output that belongs to the abandoned timeline.
+        self.audio_buf.begin_frame(self.cpu.tick);
+        self.audio_buf.end_frame(self.cpu.tick);
+        self.spi_out.clear();
+        self.did_reset = false;
     }
 
     /// Load flash from an ELF file, returning parsed debug info.

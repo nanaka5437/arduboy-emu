@@ -9,6 +9,7 @@
 //! TC4H(0xBF), OCR4A-D, DT4, TIFR4(0x39), TIMSK4(0x72).
 
 /// Timer4 10-bit high-speed timer
+#[derive(Clone)]
 pub struct Timer4 {
     /// Internal counter (10-bit, 0..1023)
     tcnt: u16,

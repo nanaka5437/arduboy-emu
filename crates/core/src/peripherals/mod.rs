@@ -24,7 +24,7 @@ mod watchdog;
 
 pub use adc::Adc;
 pub use eeprom::EepromCtrl;
-pub use fx_flash::FxFlash;
+pub use fx_flash::{FxFlash, FxState};
 pub use pll::Pll;
 pub use spi::Spi;
 pub use timer16::{Timer16, Timer16Addrs};
