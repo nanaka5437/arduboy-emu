@@ -84,7 +84,7 @@ export class AbEmu {
      */
     reset(): void;
     /**
-     * Run one video frame (~216000 cycles at 16 MHz).
+     * Run one video frame (1/60 s; call it 60 times per second).
      */
     runFrame(): void;
     /**
