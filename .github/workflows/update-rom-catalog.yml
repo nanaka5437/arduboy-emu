@@ -7,11 +7,12 @@ on:
 
 permissions:
   contents: write
-  deployments: write
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -36,13 +37,11 @@ jobs:
           git push
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy updated catalog to the main preview
-        if: steps.commit.outputs.changed == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          # Production is only updated by promoting a verified v* tag through
-          # deploy-pages.yml. Catalog refreshes must not change a release.
-          command: pages deploy web --project-name=arduboy-web --branch=preview-main
+  deploy:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

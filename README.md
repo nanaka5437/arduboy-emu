@@ -46,7 +46,7 @@ Choose the client that best fits how you want to run games. Both use the same
 
 ### Web client
 
-The web client is available at [arduboy-web.pages.dev](https://arduboy-web.pages.dev/).
+The web client is available at [nanaka5437.github.io/arduboy-emu](https://nanaka5437.github.io/arduboy-emu/).
 To run the checked-out version locally, serve the `web/` directory (ES modules
 cannot be loaded reliably from `file://` URLs):
 

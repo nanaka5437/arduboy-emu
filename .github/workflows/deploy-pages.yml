@@ -1,61 +1,44 @@
-name: Deploy Web Client to Cloudflare Pages
+name: Deploy Web Client to GitHub Pages
 
 on:
   push:
     branches: [main]
-    # A release tag gets an isolated Pages preview so that the exact tagged
-    # WebAssembly bundle can be verified before it is promoted to production.
-    tags: ['v*']
+    # web/pkg is committed, so only changes under web/ affect the site.
     paths:
       - 'web/**'
-      - 'crates/core/**'
-      - 'crates/wasm/**'
-      - 'Cargo.lock'
-      - 'Cargo.toml'
       - '.github/workflows/deploy-pages.yml'
-      - '.github/workflows/update-rom-catalog.yml'
   workflow_dispatch:
-    inputs:
-      production:
-        description: Promote the selected v* tag to the production Pages branch
-        required: true
-        type: boolean
-        default: false
+  # Called by update-rom-catalog.yml: a push made with GITHUB_TOKEN does not
+  # start other workflows by itself.
+  workflow_call:
 
 permissions:
   contents: read
-  deployments: write
+  pages: write
+  id-token: write
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out source
         uses: actions/checkout@v6
-
-      - name: Select Pages deployment branch
-        id: target
-        shell: bash
-        run: |
-          if [[ "${{ inputs.production }}" == "true" ]]; then
-            if [[ "$GITHUB_REF_TYPE" != "tag" || ! "$GITHUB_REF_NAME" =~ ^v ]]; then
-              echo "Production deployments must be run from a v* tag." >&2
-              exit 1
-            fi
-            echo "pages_branch=main" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            echo "pages_branch=release-$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          else
-            # Never publish ordinary main-branch updates directly. They remain
-            # available for review at this stable Pages preview branch.
-            echo "pages_branch=preview-main" >> "$GITHUB_OUTPUT"
-          fi
-
-      # web/pkg is committed, so a Rust/wasm-pack build is not required here.
-      - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          command: pages deploy web --project-name=arduboy-web --branch=${{ steps.target.outputs.pages_branch }}
+          # The branch tip rather than the triggering commit, so that a catalog
+          # update committed earlier in the same run is included.
+          ref: ${{ github.ref }}
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

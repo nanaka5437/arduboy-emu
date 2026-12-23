@@ -142,7 +142,7 @@ ProjectABE は Web Worker、オンラインゲーム一覧、IDE／コンパイ�
 - [x] GitHub Actions の成果物を実機・複数ROMで検証するリリース手順（[RELEASE_VERIFICATION.md](RELEASE_VERIFICATION.md)）。自動プリフライト（`cargo test` ＋ `rom_smoke` で Arduboy 317 / Gamebuino 50 を走査）、固定の検証用ROMセットの headless スナップショット、プラットフォーム別のインストール/起動チェック、実機比較チェックリスト、公開前サインオフを規定
 - [ ] crates.io 公開（`arduboy-core`）
 - [x] API ドキュメント整備（`cargo doc`）。クレートレベルの概要＋動作する使用例（doctest）、主要公開 API（`Arduboy` の各サブシステム・`Button`/`CpuType`/`DisplayType`、SREG 定数、`Memory`/`Cpu`/`Ssd1306`/`AudioBuffer` の主要メソッド）をドキュメント化。`cargo doc` は警告なしでビルド（`opcodes`/`savestate` の機械的な内部表現は自明のため据え置き）
-- [x] Cloudflare Pages（`arduboy-web`）への Web 版ホスティング
+- [x] GitHub Pages への Web 版ホスティング
 - [x] CORS を含む ROM URL 読込方針の明文化（[web/README.md](web/README.md) の「ROM loading & CORS policy」）。`?rom=` / カタログは静的サイト上のブラウザ `fetch()` で CORS に従う（GitHub raw / jsDelivr / 同一オリジンは可、CORS 非対応ホストは不可、`http://` は mixed-content でブロック）。プロキシは設けない方針（オープンリレー化・プライバシー回避）を明記し、取得失敗時のメッセージにも CORS / mixed-content のヒントを追加
 
 ### v1.x 以降の候補

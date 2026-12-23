@@ -15,7 +15,7 @@ wasm-pack build "$repo_root/crates/wasm" \
     --out-name arduboy
 
 # wasm-pack drops a .gitignore that would hide the build output; we commit the
-# prebuilt pkg/ so Cloudflare Pages can serve it with no build step.
+# prebuilt pkg/ so GitHub Pages can serve it with no build step.
 rm -f "$here/pkg/.gitignore"
 
 echo "Built web/pkg. Serve locally with:  python -m http.server -d \"$here\" 8080"

@@ -12,8 +12,8 @@ small vanilla-JS frontend — a `<canvas>` for video, the Web Audio API
 └──────────────────────┘              └──────────────────┘         └──────────────┘
 ```
 
-No server-side code — it deploys as static files (Cloudflare Pages, GitHub
-Pages, Netlify, any static host).
+No server-side code — it deploys as static files (GitHub Pages, Netlify,
+any static host).
 
 ## Features
 
@@ -76,26 +76,22 @@ python -m http.server -d web 8080
 # or /?rom=game.hex&skin=pipboy to auto-load a ROM with a skin
 ```
 
-## Deploy to Cloudflare Pages
+## Deploy to GitHub Pages
 
-The whole `web/` folder is static. Two options:
+The whole `web/` folder is static, and `web/pkg/` is committed, so there is no
+build step. Every push to `main` that changes `web/` publishes it to
+<https://nanaka5437.github.io/arduboy-emu/> through
+[`deploy-pages.yml`](../.github/workflows/deploy-pages.yml). It can also be run
+by hand from the Actions tab.
 
-**A. Prebuilt (simplest).** `web/pkg/` is already committed, so no build step:
+Repository setup (once): Settings → Pages → **Source: GitHub Actions**.
 
-- Dashboard → Pages → *Connect to Git* → this repo
-  - **Build command:** *(leave empty)*
-  - **Build output directory:** `web`
-- Or via Wrangler:
-  ```bash
-  npx wrangler pages deploy web --project-name arduboy-web
-  ```
+Run `./web/build.sh` and commit `web/pkg/` after changing `crates/core` or
+`crates/wasm`; otherwise the site keeps the old emulator.
 
-**B. Build in CI.** If you'd rather not commit `web/pkg/`, set the build command
-to install the Rust toolchain + wasm-pack and run `./web/build.sh`, with output
-directory `web`. (Slower cold builds; the prebuilt option is recommended.)
-
-`web/_headers` sets long-cache for the hashed `pkg/` assets and no-cache for the
-shell. Cloudflare serves `.wasm` as `application/wasm` automatically.
+GitHub Pages lets browsers cache files for 10 minutes and has no custom headers.
+The service worker revalidates every file, so returning visitors get updates at
+once.
 
 ## ROM loading & CORS policy
 

@@ -2,10 +2,9 @@
 
 A repeatable procedure for verifying a release **before** it is published.
 The `Build Release Packages` workflow (`.github/workflows/release.yml`) produces
-a **draft** GitHub release with per-platform installers. The same `v*` tag also
-deploys the tagged Web client to a Cloudflare Pages preview branch named after
-the tag. The production Web client is updated only by manually promoting a
-verified `v*` tag. This checklist gates that promotion and publishing the draft.
+a **draft** GitHub release with per-platform installers. This checklist gates
+publishing the draft. The Web client is not tied to tags: every push to `main`
+that changes `web/` updates the public site.
 
 Artifacts under test:
 
@@ -15,7 +14,7 @@ Artifacts under test:
 | Linux    | `*.deb`, `*.rpm` | `arduboy-emu` |
 | macOS    | `*.pkg` (universal) | `Arduboy Emulator.app` in `/Applications` |
 | macOS    | `*.dmg` (universal) | drag `Arduboy Emulator.app` to `/Applications` |
-| Web      | Cloudflare Pages deploy | browser client |
+| Web      | GitHub Pages deploy | browser client |
 
 The desktop binary is `arduboy-emu` (crate `arduboy-frontend`). It supports a
 headless mode used throughout this document:
@@ -119,12 +118,10 @@ For every artifact:
 | macOS `.pkg`   | | ☐ | ☐ | ☐ | ☐ | ☐ |
 | macOS `.dmg` (copy `.app`) | | ☐ | ☐ | ☐ | ☐ | ☐ |
 
-Web client: use the Cloudflare Pages preview URL emitted by the tag's `Deploy
-Web Client to Cloudflare Pages` workflow (the Pages branch is
-`release-vX.Y.Z`). Load a ROM from the catalog and via a `?rom=` GitHub-raw
-link, confirm render + input + audio, and that a PWA install works. The
-`preview-main` deployment is for ongoing development only; it is never a
-release artifact. See the
+Web client: serve `web/` from the tagged commit locally
+(`python -m http.server 8080 -d web`), then repeat on the public site,
+<https://nanaka5437.github.io/arduboy-emu/>. Load a ROM from the catalog and via a `?rom=` GitHub-raw
+link, confirm render + input + audio, and that a PWA install works. See the
 [CORS policy](web/README.md#rom-loading--cors-policy) for URL-load caveats.
 
 ---
@@ -167,7 +164,4 @@ Release vX.Y.Z verification
 - [ ] CHANGELOG.md updated for vX.Y.Z
 ```
 
-Only after every applicable box is checked, manually run `Deploy Web Client to
-Cloudflare Pages` on the release `vX.Y.Z` tag with `production=true`. The
-workflow rejects production deployments from non-tag refs. After that succeeds,
-edit the draft GitHub release (remove the `draft` flag) to publish.
+Only after every applicable box is checked, edit the draft GitHub release (remove the `draft` flag) to publish.

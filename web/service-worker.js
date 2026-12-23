@@ -1,6 +1,8 @@
 // Offline shell for the installable web client. Upstream ROM downloads remain
 // network requests so their licenses and latest versions stay with their host.
-const CACHE_NAME = 'arduboy-web-v3';
+// The origin's caches are shared with other sites on the same github.io domain.
+const CACHE_PREFIX = 'arduboy-web-';
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const APP_SHELL = [
   './',
   './index.html',
@@ -27,7 +29,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)),
+        keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key)),
       ))
       .then(() => self.clients.claim()),
   );
@@ -57,9 +59,11 @@ self.addEventListener('fetch', (event) => {
   }
   // Refresh fixed asset URLs on every online visit. A code/WASM release must
   // reach existing installations even when this worker's source is unchanged.
+  // 'no-cache' revalidates past the host's max-age, so that files of different
+  // releases are not mixed.
   event.respondWith((async () => {
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, { cache: 'no-cache' });
       if (response.ok) {
         const copy = response.clone();
         event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)));
