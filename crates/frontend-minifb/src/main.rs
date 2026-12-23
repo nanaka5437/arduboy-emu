@@ -1507,6 +1507,8 @@ fn run_gui(
                 arduboy.dump_regs()
             );
             arduboy.breakpoint_hit = false;
+            // A pending watchpoint hit would stop every following frame at once.
+            check_watch_hit(arduboy);
         }
 
         if serial_enabled {
@@ -1969,8 +1971,11 @@ fn run_step_mode(args: &[String], arduboy: &mut Arduboy) {
                 } else {
                     max_steps
                 };
-                for _ in 0..limit {
-                    if !arduboy.breakpoints.is_empty()
+                for i in 0..limit {
+                    // Always leave the current instruction, so that running again
+                    // after a breakpoint stop moves on.
+                    if i > 0
+                        && !arduboy.breakpoints.is_empty()
                         && arduboy.breakpoints.contains(&arduboy.cpu.pc)
                     {
                         println!("*** Breakpoint: {} ***", arduboy.disasm_at_pc());

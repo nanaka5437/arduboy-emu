@@ -298,6 +298,8 @@ pub struct Arduboy {
     pub breakpoints: Vec<u16>,
     /// True if execution stopped at a breakpoint
     pub breakpoint_hit: bool,
+    /// Breakpoint `run_frame` last stopped at; the next call steps off it.
+    resume_from: Option<u16>,
     /// USB Serial output buffer (UEDATX writes)
     pub serial_buf: Vec<u8>,
     /// SPI byte trace for diagnostics (first 50 entries when enabled)
@@ -529,6 +531,7 @@ impl Arduboy {
             speaker2_last_active: 0,
             breakpoints: Vec::new(),
             breakpoint_hit: false,
+            resume_from: None,
             serial_buf: Vec::new(),
             spi_trace: Vec::new(),
             spi_trace_enabled: false,
@@ -677,6 +680,7 @@ impl Arduboy {
         self.speaker2_half_period = 0;
         self.speaker2_last_active = 0;
         self.breakpoint_hit = false;
+        self.resume_from = None;
         self.serial_buf.clear();
         self.spi_trace.clear();
         self.usb_uenum = 0;
@@ -763,12 +767,18 @@ impl Arduboy {
         }
     }
 
-    /// Run one frame of emulation (~13.5ms = ~216000 cycles at 16MHz)
+    /// Run one frame of emulation, or up to a breakpoint / watchpoint hit.
+    ///
+    /// Calling it again after a breakpoint stop resumes past that breakpoint.
+    /// A watchpoint hit has to be taken from [`debugger`](Self::debugger) first.
+    ///
+    /// One frame is ~13.5ms (216000 cycles at 16MHz).
     pub fn run_frame(&mut self) {
         let cycles = (CLOCK_HZ as u64 * 135) / 10000; // 216000
         let end_tick = self.cpu.tick + cycles;
         let mut last_update = self.cpu.tick;
         self.did_reset = false;
+        let mut skip_breakpoint = self.resume_from.take() == Some(self.cpu.pc);
 
         // Begin sample-accurate audio recording for this frame
         self.audio_buf.begin_frame(self.cpu.tick);
@@ -789,8 +799,11 @@ impl Arduboy {
                 }
 
                 // Check breakpoints
-                if !self.breakpoints.is_empty() && self.breakpoints.contains(&self.cpu.pc) {
+                if skip_breakpoint {
+                    skip_breakpoint = false;
+                } else if !self.breakpoints.is_empty() && self.breakpoints.contains(&self.cpu.pc) {
                     self.breakpoint_hit = true;
+                    self.resume_from = Some(self.cpu.pc);
                     self.audio_buf.end_frame(self.cpu.tick);
                     return;
                 }
@@ -932,8 +945,15 @@ impl Arduboy {
 
     /// Execute a single instruction and return its disassembly.
     ///
-    /// Used by the debugger for step-by-step execution.
+    /// Used by the debugger for step-by-step execution. While the CPU sleeps this
+    /// only lets time pass, until an interrupt wakes it.
     pub fn step_one(&mut self) -> String {
+        if self.cpu.sleeping {
+            self.cpu.tick += 4;
+            self.flush_spi();
+            self.update_peripherals();
+            return format!("0x{:04X}: (sleeping)", (self.cpu.pc as u32) * 2);
+        }
         self.cpu.pc &= cpu::PC_MASK;
         let pc = self.cpu.pc;
         let word = self.mem.read_program_word(pc as usize);
@@ -1041,8 +1061,16 @@ impl Arduboy {
         self.led_rgb
     }
 
-    /// Read from data space with peripheral hooks
+    /// Read from data space with peripheral hooks and watchpoint checks
     pub fn read_data(&mut self, addr: u16) -> u8 {
+        let v = self.read_data_unwatched(addr);
+        if !self.debugger.watchpoints.is_empty() {
+            self.debugger.check_read(addr, v);
+        }
+        v
+    }
+
+    fn read_data_unwatched(&mut self, addr: u16) -> u8 {
         let a = addr as usize;
 
         // GPIO PIN reads: merge input (buttons/external) with output state
@@ -1161,11 +1189,7 @@ impl Arduboy {
         }
 
         if a < self.mem.data.len() {
-            let v = self.mem.data[a];
-            if !self.debugger.watchpoints.is_empty() {
-                self.debugger.check_read(addr, v);
-            }
-            v
+            self.mem.data[a]
         } else {
             0
         }
