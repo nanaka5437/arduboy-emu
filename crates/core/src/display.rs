@@ -314,6 +314,23 @@ impl Ssd1306 {
         }
     }
 
+    /// Capture the state that [`save_state`](Self::save_state) does not cover.
+    pub fn save_ext(&self) -> crate::savestate::Ssd1306Ext {
+        crate::savestate::Ssd1306Ext {
+            vram: self.vram.to_vec(),
+            addr_mode: self.addr_mode,
+            blanked: self.blanked,
+        }
+    }
+
+    /// Restore [`save_ext`](Self::save_ext) state; call after `load_state`.
+    pub fn load_ext(&mut self, s: &crate::savestate::Ssd1306Ext) {
+        let len = s.vram.len().min(self.vram.len());
+        self.vram[..len].copy_from_slice(&s.vram[..len]);
+        self.addr_mode = s.addr_mode & 0x03;
+        self.blanked = s.blanked;
+    }
+
     /// Restore state from save state.
     pub fn load_state(&mut self, s: &crate::savestate::Ssd1306State) {
         let len = s.framebuffer.len().min(self.framebuffer.len());

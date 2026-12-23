@@ -2202,6 +2202,8 @@ impl Arduboy {
             led_rx: self.led_rx,
             audio_left_level: self.audio_buf.left.level,
             audio_right_level: self.audio_buf.right.level,
+
+            display_ext: Some(self.display.save_ext()),
         }
     }
 
@@ -2223,6 +2225,9 @@ impl Arduboy {
 
         // Display
         self.display.load_state(&s.display);
+        if let Some(ext) = &s.display_ext {
+            self.display.load_ext(ext);
+        }
         self.pcd8544.load_state(&s.pcd8544);
         self.display_type = match s.display_type {
             1 => DisplayType::Ssd1306,
