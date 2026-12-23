@@ -54,6 +54,13 @@ async function handle(type, payload) {
     case 'loadEeprom': emu.loadEeprom(bytes(payload.data)); return null;
     case 'eepromDirty': return emu.eepromDirty();
     case 'clearEepromDirty': emu.clearEepromDirty(); return null;
+    case 'takeDirtyEeprom': {
+      // Copy and clear in one step, so a write that follows sets the flag again.
+      if (!emu.eepromDirty()) return null;
+      const data = copyBytes(emu.saveEeprom());
+      emu.clearEepromDirty();
+      return data;
+    }
     case 'saveEeprom': return copyBytes(emu.saveEeprom());
     case 'saveState': return copyBytes(emu.saveState());
     case 'loadState': emu.loadState(bytes(payload.data)); postFrame(); return null;
