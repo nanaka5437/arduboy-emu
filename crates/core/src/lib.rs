@@ -2358,6 +2358,11 @@ impl Arduboy {
         // Peripherals
         self.spi.load_state(&s.spi);
         self.adc.load_state(&s.adc);
+        // ADATE and ADPS are stable bits of the saved ADCSRA write.
+        // Replaying the entire write could restart a completed conversion.
+        let adcsra = self.mem.data[0x7A];
+        self.adc.adate = adcsra & 0x20 != 0;
+        self.adc.adps = adcsra & 0x07;
         self.pll.load_state(&s.pll);
         self.fx_flash.load_state(savestate::FxFlashState {
             data: s.fx_flash.data.clone(),
