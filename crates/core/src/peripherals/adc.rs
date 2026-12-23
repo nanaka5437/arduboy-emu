@@ -15,6 +15,7 @@ const ADCL: u16 = 0x78;
 const ADCH: u16 = 0x79;
 const ADCSRA: u16 = 0x7A;
 
+#[derive(Clone)]
 pub struct Adc {
     pub aden: bool,
     pub adsc: bool,

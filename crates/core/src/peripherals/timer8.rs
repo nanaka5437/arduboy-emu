@@ -28,6 +28,7 @@ pub struct Timer8Addrs {
     pub is_timer2: bool,
 }
 
+#[derive(Clone)]
 pub struct Timer8 {
     addrs: Timer8Addrs,
     tick: u64,

@@ -315,6 +315,16 @@ impl FxFlash {
         }
     }
 
+    /// Command state without the 16 MB contents: (state, write enable, power down).
+    pub(crate) fn protocol_state(&self) -> (FxState, bool, bool) {
+        (self.state, self.write_enabled, self.powered_down)
+    }
+
+    /// Restore what [`protocol_state`](Self::protocol_state) returned.
+    pub(crate) fn set_protocol_state(&mut self, s: (FxState, bool, bool)) {
+        (self.state, self.write_enabled, self.powered_down) = s;
+    }
+
     /// Capture state for save state. FX command state is reset to Idle.
     pub fn save_state(&self) -> crate::savestate::FxFlashState {
         crate::savestate::FxFlashState {

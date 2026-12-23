@@ -10,6 +10,7 @@ use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 const FB_SIZE: usize = SCREEN_WIDTH * SCREEN_HEIGHT * 4; // RGBA
 
 /// SSD1306 128x64 monochrome OLED display controller
+#[derive(Clone)]
 pub struct Ssd1306 {
     /// Rendered 128×64 image as RGBA bytes (row-major, 4 bytes per pixel).
     pub framebuffer: [u8; FB_SIZE],

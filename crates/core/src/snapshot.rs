@@ -1,7 +1,8 @@
 //! Emulator state snapshot for rewind functionality.
 //!
-//! Captures the minimum state needed to restore the emulator to a previous
-//! point in time. Snapshots are stored in a ring buffer, taken every N frames
+//! Captures the state needed to restore the emulator to a previous point in
+//! time: CPU, memory, peripherals and display controller. The contents of the
+//! 16 MB FX flash are not included, and buttons keep their current level. Snapshots are stored in a ring buffer, taken every N frames
 //! (default 60 = 1 second), allowing rewind of up to `capacity` seconds.
 //!
 //! ## Usage
@@ -10,6 +11,38 @@
 //! // GUI: hold Backspace to rewind
 //! // Step mode: `rewind` command
 //! ```
+
+use crate::peripherals::{Adc, FxState, Pll, Spi, Timer16, Timer4, Timer8, Watchdog};
+use crate::{display::Ssd1306, pcd8544::Pcd8544, DisplayType};
+
+/// Everything outside CPU registers and memory that must rewind with them.
+#[derive(Clone)]
+pub(crate) struct MachineState {
+    pub timer0: Timer8,
+    pub timer1: Timer16,
+    pub timer2: Timer8,
+    pub timer3: Timer16,
+    pub timer4: Timer4,
+    pub watchdog: Watchdog,
+    pub spi: Spi,
+    pub pll: Pll,
+    pub adc: Adc,
+    pub interrupt_delay: bool,
+    /// Only the controller in use is stored; each holds a 32 KB framebuffer.
+    pub display: Option<Ssd1306>,
+    pub pcd8544: Option<Pcd8544>,
+    pub display_type: DisplayType,
+    pub pcd_bits: (u8, u8),
+    pub fx: (FxState, bool, bool),
+    pub fx_cs_prev: bool,
+    pub spdr_in: u8,
+    pub rng_state: u32,
+    pub usb: (u8, bool),
+    pub leds: ((u8, u8, u8), bool, bool),
+    /// Per speaker: level, last edge, half period, last active tick.
+    pub speakers: [(bool, u64, u64, u64); 2],
+    pub audio_levels: (bool, bool),
+}
 
 /// A frozen snapshot of emulator state.
 #[derive(Clone)]
@@ -24,10 +57,10 @@ pub struct Snapshot {
     pub data: Vec<u8>,
     /// EEPROM contents
     pub eeprom: Vec<u8>,
-    /// Display framebuffer (SSD1306 or PCD8544)
-    pub framebuffer: Vec<u8>,
     /// Frame number when this snapshot was taken
     pub frame: u32,
+    /// Peripheral and display controller state
+    pub(crate) machine: Box<MachineState>,
 }
 
 /// Ring buffer of snapshots for rewind.
@@ -118,7 +151,8 @@ impl RewindBuffer {
 
     /// Estimated memory usage in bytes.
     pub fn memory_usage(&self) -> usize {
-        self.count * (std::mem::size_of::<Snapshot>() + 3072 + 1024 + 8192)
+        self.count
+            * (std::mem::size_of::<Snapshot>() + std::mem::size_of::<MachineState>() + 3072 + 1024)
     }
 }
 
@@ -127,17 +161,9 @@ mod tests {
     use super::*;
 
     fn make_snap(frame: u32) -> Snapshot {
-        Snapshot {
-            pc: 0,
-            sp: 0,
-            sreg: 0,
-            tick: 0,
-            sleeping: false,
-            data: vec![0; 32],
-            eeprom: vec![0; 16],
-            framebuffer: vec![0; 64],
-            frame,
-        }
+        let mut snap = crate::Arduboy::new().save_snapshot();
+        snap.frame = frame;
+        snap
     }
 
     #[test]

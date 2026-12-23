@@ -42,6 +42,7 @@ pub enum WatchdogEvent {
 }
 
 /// Watchdog timer state machine.
+#[derive(Clone)]
 pub struct Watchdog {
     /// WDT interrupt vector (word address); depends on CPU type.
     vector: u16,
