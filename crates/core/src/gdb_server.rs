@@ -7,8 +7,11 @@
 //! - Memory read/write (`m`/`M`)
 //! - Single step (`s`) and continue (`c`)
 //! - Software breakpoints (`Z0`/`z0`)
-//! - Hardware watchpoints (`Z2`/`z2`/`Z3`/`z3`/`Z4`/`z4`)
+//! - Interrupt (Ctrl+C)
 //! - Kill (`k`) and detach (`D`)
+//!
+//! Hardware watchpoints (`Z2`-`Z4`) are answered as unsupported, which makes GDB
+//! fall back to single-stepping.
 //!
 //! ## Usage
 //!
@@ -41,6 +44,49 @@ pub struct GdbSession {
     pub done: bool,
 }
 
+/// Largest packet we accept or send, as announced in `qSupported`.
+const PACKET_SIZE: usize = 0x4000;
+
+/// CPU registers as GDB sees them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GdbRegisters {
+    /// R0-R31
+    pub regs: [u8; 32],
+    pub sreg: u8,
+    pub sp: u16,
+    /// Word address
+    pub pc: u16,
+}
+
+impl GdbRegisters {
+    /// Parse the 39-byte `G` image: R0-R31, SREG, SP (LE), PC (LE, byte address).
+    fn from_bytes(b: &[u8]) -> Option<Self> {
+        if b.len() != 39 {
+            return None;
+        }
+        Some(GdbRegisters {
+            regs: b[..32].try_into().ok()?,
+            sreg: b[32],
+            sp: u16::from_le_bytes([b[33], b[34]]),
+            pc: (u32::from_le_bytes([b[35], b[36], b[37], b[38]]) / 2) as u16,
+        })
+    }
+
+    /// Set register `num` from its little-endian bytes. False if invalid.
+    fn set(&mut self, num: u32, b: &[u8]) -> bool {
+        match (num, b) {
+            (0..=31, [v]) => self.regs[num as usize] = *v,
+            (32, [v]) => self.sreg = *v,
+            (33, [lo, hi]) => self.sp = u16::from_le_bytes([*lo, *hi]),
+            (34, [b0, b1, b2, b3]) => {
+                self.pc = (u32::from_le_bytes([*b0, *b1, *b2, *b3]) / 2) as u16
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// Commands the emulator should execute after processing a GDB packet.
 #[derive(Debug)]
 pub enum GdbAction {
@@ -48,6 +94,10 @@ pub enum GdbAction {
     Continue,
     /// Single-step one instruction
     Step,
+    /// Load these values into the CPU (reply already sent)
+    SetRegisters(GdbRegisters),
+    /// Ctrl+C: stop if running, then send a stop reply
+    Interrupt,
     /// The session is done (detach or kill)
     Disconnect,
     /// No action needed (reply already sent)
@@ -142,11 +192,40 @@ impl GdbSession {
                 Ok(GdbAction::None)
             }
 
+            // Ctrl+C
+            '\x03' => Ok(GdbAction::Interrupt),
+
             // Write all registers
-            'G' => {
-                // We accept but don't write back (read-only for now)
-                self.send_packet(b"OK")?;
-                Ok(GdbAction::None)
+            'G' => match GdbRegisters::from_bytes(&parse_hex_bytes(args)) {
+                Some(new) => {
+                    self.send_packet(b"OK")?;
+                    Ok(GdbAction::SetRegisters(new))
+                }
+                None => {
+                    self.send_packet(b"E01")?;
+                    Ok(GdbAction::None)
+                }
+            },
+
+            // Write single register: P<num>=<hex>
+            'P' => {
+                let mut new = GdbRegisters {
+                    regs: *regs,
+                    sreg,
+                    sp,
+                    pc,
+                };
+                let ok = args.iter().position(|&b| b == b'=').is_some_and(|eq| {
+                    parse_hex_u32(&args[..eq])
+                        .is_some_and(|num| new.set(num, &parse_hex_bytes(&args[eq + 1..])))
+                });
+                if ok {
+                    self.send_packet(b"OK")?;
+                    Ok(GdbAction::SetRegisters(new))
+                } else {
+                    self.send_packet(b"E01")?;
+                    Ok(GdbAction::None)
+                }
             }
 
             // Read single register
@@ -177,7 +256,8 @@ impl GdbSession {
                 let parts: Vec<&[u8]> = args.splitn(2, |&b| b == b',').collect();
                 if parts.len() == 2 {
                     let addr = parse_hex_u32(parts[0]).unwrap_or(0) as usize;
-                    let len = parse_hex_u32(parts[1]).unwrap_or(0) as usize;
+                    // A shorter reply than requested is allowed.
+                    let len = (parse_hex_u32(parts[1]).unwrap_or(0) as usize).min(PACKET_SIZE / 2);
                     let mut buf = String::with_capacity(len * 2);
 
                     // AVR GDB uses byte addresses:
@@ -263,10 +343,6 @@ impl GdbSession {
                             }
                             self.send_packet(b"OK")?;
                         }
-                        2 | 3 | 4 => {
-                            // Write/read/access watchpoint — accept but track via breakpoints
-                            self.send_packet(b"OK")?;
-                        }
                         _ => {
                             self.send_packet(b"")?;
                         }
@@ -287,9 +363,6 @@ impl GdbSession {
                         0 | 1 => {
                             let word_addr = addr / 2;
                             self.breakpoints.retain(|&a| a != word_addr);
-                            self.send_packet(b"OK")?;
-                        }
-                        2 | 3 | 4 => {
                             self.send_packet(b"OK")?;
                         }
                         _ => {
@@ -319,7 +392,7 @@ impl GdbSession {
             'q' => {
                 let query = std::str::from_utf8(args).unwrap_or("");
                 if query.starts_with("Supported") {
-                    self.send_packet(b"PacketSize=4000")?;
+                    self.send_packet(format!("PacketSize={:x}", PACKET_SIZE).as_bytes())?;
                 } else if query == "Attached" {
                     self.send_packet(b"1")?; // attached to existing process
                 } else if query.starts_with("Offsets") {
@@ -374,7 +447,7 @@ impl GdbSession {
             self.stream.read_exact(&mut byte)?;
             if byte[0] == 0x03 {
                 // Ctrl+C interrupt
-                return Ok(vec![b'?']);
+                return Ok(vec![0x03]);
             }
             if byte[0] == b'$' {
                 break;
@@ -425,12 +498,13 @@ impl GdbSession {
         self.stream.set_nonblocking(nb)
     }
 
-    /// Check if there's pending data (non-blocking peek).
+    /// Check if there's something to process (non-blocking peek): data, or a
+    /// closed / failed connection, which `process_packet` reports as a disconnect.
     pub fn has_pending(&self) -> bool {
         let mut peek = [0u8; 1];
         match self.stream.peek(&mut peek) {
-            Ok(n) => n > 0,
-            Err(_) => false,
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
         }
     }
 }

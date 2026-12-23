@@ -2278,6 +2278,10 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
                             &arduboy.mem.flash,
                             &mut arduboy.mem.data,
                         );
+                        if session.done {
+                            eprintln!("GDB client disconnected.");
+                            return;
+                        }
                         break;
                     }
                 }
@@ -2299,6 +2303,24 @@ fn run_gdb_mode(arduboy: &mut Arduboy, port: u16, debug: bool) {
 
             GdbAction::Step => {
                 arduboy.step_one();
+                if let Err(e) = session.send_stop_reply() {
+                    eprintln!("GDB send error: {}", e);
+                    break;
+                }
+            }
+
+            GdbAction::SetRegisters(r) => {
+                arduboy.mem.data[..32].copy_from_slice(&r.regs);
+                arduboy.cpu.sreg = r.sreg;
+                arduboy.cpu.sp = r.sp;
+                arduboy.cpu.pc = r.pc & arduboy_core::cpu::PC_MASK;
+                arduboy.mem.data[arduboy_core::SREG_ADDR as usize] = r.sreg;
+                arduboy.mem.data[arduboy_core::SPL_ADDR as usize] = r.sp as u8;
+                arduboy.mem.data[arduboy_core::SPH_ADDR as usize] = (r.sp >> 8) as u8;
+            }
+
+            GdbAction::Interrupt => {
+                // Already stopped; just confirm it.
                 if let Err(e) = session.send_stop_reply() {
                     eprintln!("GDB send error: {}", e);
                     break;
