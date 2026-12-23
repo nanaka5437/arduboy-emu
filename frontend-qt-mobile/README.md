@@ -12,7 +12,7 @@ responsive QML controls instead of desktop menus and drag-and-drop.
 - Touch D-pad and A/B buttons; keyboard support remains useful in desktop/ADB
   testing
 - `arduboy://` deep links, including ProjectABE QR codes, download the linked
-  HTTPS HEX into the app cache and load it. QR codes contain the URL, not the
+  HTTPS HEX into the app's data directory and load it. QR codes contain the URL, not the
   HEX file itself; phone camera apps can hand the link to this app.
 - CMake maps the Qt Android ABI to the matching Rust Android target and adds
   `libarduboy_ffi.so` to the Android package
