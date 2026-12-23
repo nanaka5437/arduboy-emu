@@ -38,13 +38,13 @@ pub struct Timer4 {
     tick: u64,
     /// WGM mode (WGM41:WGM40 from TCCR4D)
     wgm: u8,
-    /// Overflow interrupt pending count
+    /// Overflow flag (0 or 1, as in TIFR4)
     tov: u32,
-    /// Compare A match pending count
+    /// Compare A match flag
     ocf_a: u32,
-    /// Compare B match pending count
+    /// Compare B match flag
     ocf_b: u32,
-    /// Compare D match pending count
+    /// Compare D match flag
     ocf_d: u32,
 }
 
@@ -127,30 +127,26 @@ impl Timer4 {
         let period = top + 1;
         let old_cnt = (self.tcnt as u64).min(top);
 
-        let count_hits = |target: u64| -> u32 {
+        let is_hit = |target: u64| -> bool {
             if target >= period {
-                return 0;
+                return false;
             }
             let dist = if target > old_cnt {
                 target - old_cnt
             } else {
                 period - old_cnt + target
             };
-            if timer_ticks < dist {
-                0
-            } else {
-                (1 + (timer_ticks - dist) / period).min(u32::MAX as u64) as u32
-            }
+            timer_ticks >= dist
         };
 
-        self.ocf_a = self.ocf_a.saturating_add(count_hits(self.ocr_a as u64));
-        self.ocf_b = self.ocf_b.saturating_add(count_hits(self.ocr_b as u64));
-        self.ocf_d = self.ocf_d.saturating_add(count_hits(self.ocr_d as u64));
+        // Single hardware flags: repeated matches do not queue up.
+        self.ocf_a |= is_hit(self.ocr_a as u64) as u32;
+        self.ocf_b |= is_hit(self.ocr_b as u64) as u32;
+        self.ocf_d |= is_hit(self.ocr_d as u64) as u32;
 
         let total = old_cnt + timer_ticks;
-        let overflows = (total / period).min(u32::MAX as u64) as u32;
-        if overflows > 0 {
-            self.tov = self.tov.saturating_add(overflows);
+        if total >= period {
+            self.tov = 1;
         }
         self.tcnt = (total % period) as u16 & 0x3FF;
     }
@@ -332,22 +328,22 @@ impl Timer4 {
     pub fn check_interrupt(&mut self) -> Option<u16> {
         // Compare A
         if self.ocf_a > 0 && (self.timsk & (1 << 6) != 0) {
-            self.ocf_a -= 1;
+            self.ocf_a = 0;
             return Some(INT_TIMER4_COMPA);
         }
         // Compare B
         if self.ocf_b > 0 && (self.timsk & (1 << 5) != 0) {
-            self.ocf_b -= 1;
+            self.ocf_b = 0;
             return Some(INT_TIMER4_COMPB);
         }
         // Compare D
         if self.ocf_d > 0 && (self.timsk & (1 << 7) != 0) {
-            self.ocf_d -= 1;
+            self.ocf_d = 0;
             return Some(INT_TIMER4_COMPD);
         }
         // Overflow
         if self.tov > 0 && (self.timsk & (1 << 2) != 0) {
-            self.tov -= 1;
+            self.tov = 0;
             return Some(INT_TIMER4_OVF);
         }
         None
