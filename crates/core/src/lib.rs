@@ -2232,9 +2232,9 @@ impl Arduboy {
 
         // Timers
         self.timer0.load_state(&s.timer0);
-        self.timer1.load_state(&s.timer1);
+        self.timer1.load_state(&s.timer1, &self.mem.data);
         self.timer2.load_state(&s.timer2);
-        self.timer3.load_state(&s.timer3);
+        self.timer3.load_state(&s.timer3, &self.mem.data);
         self.timer4.load_state(&s.timer4);
 
         // Peripherals

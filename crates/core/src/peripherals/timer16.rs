@@ -54,6 +54,8 @@ pub struct Timer16 {
     ocr_a: u16,
     ocr_b: u16,
     ocr_c: u16,
+    /// Input capture register, used as TOP in modes 8, 10, 12 and 14.
+    icr: u16,
     // Force output compare
     foc_a: bool,
     foc_b: bool,
@@ -97,6 +99,7 @@ impl Timer16 {
             ocr_a: 0,
             ocr_b: 0,
             ocr_c: 0,
+            icr: 0,
             foc_a: false,
             foc_b: false,
             foc_c: false,
@@ -121,11 +124,30 @@ impl Timer16 {
         *self = Timer16::new(addrs);
     }
 
-    fn update_state(&mut self) {
-        let wgm = ((self.wgm[3] as u8) << 3)
+    /// Waveform generation mode number (WGMn3:0).
+    fn wgm_mode(&self) -> u8 {
+        ((self.wgm[3] as u8) << 3)
             | ((self.wgm[2] as u8) << 2)
             | ((self.wgm[1] as u8) << 1)
-            | (self.wgm[0] as u8);
+            | (self.wgm[0] as u8)
+    }
+
+    /// Data-space address of ICRnL (ICRnH follows). It sits right after TCNTn.
+    fn icr_addr(&self) -> u16 {
+        self.addrs.tcntl + 2
+    }
+
+    /// Current TOP value: fixed, OCRnA or ICRn depending on the mode.
+    fn effective_top(&self) -> u16 {
+        match self.wgm_mode() {
+            4 | 9 | 11 | 15 => self.ocr_a,
+            8 | 10 | 12 | 14 => self.icr,
+            _ => self.top,
+        }
+    }
+
+    fn update_state(&mut self) {
+        let wgm = self.wgm_mode();
         let cs = self.cs;
 
         if wgm != self.old_wgm {
@@ -237,6 +259,16 @@ impl Timer16 {
             data[addr as usize] = value;
             return true;
         }
+        if addr == self.icr_addr() + 1 {
+            self.icr = (self.icr & 0xFF) | ((value as u16) << 8);
+            data[addr as usize] = value;
+            return true;
+        }
+        if addr == self.icr_addr() {
+            self.icr = (self.icr & 0xFF00) | value as u16;
+            data[addr as usize] = value;
+            return true;
+        }
         if addr == self.addrs.tcnth {
             self.tcnt = (self.tcnt & 0xFF) | ((value as u16) << 8);
             self.tick = tick;
@@ -301,8 +333,10 @@ impl Timer16 {
         self.tick += (interval as u64) * (self.prescale as u64);
 
         let old_tcnt = self.tcnt;
+        let mode = self.wgm_mode();
+        let match_top = self.effective_top() as u32;
 
-        if self.ctc {
+        if mode == 4 {
             // OCR_A is held for one timer clock; the following clock clears
             // TCNT. Preserve that phase regardless of update batch size.
             let period = self.ocr_a as u32 + 1;
@@ -330,11 +364,12 @@ impl Timer16 {
                 self.tcnt = total as u16;
             }
         } else {
-            // Non-CTC modes: wrap at TOP (8/9/10/16-bit), or at 0xFFFF first
-            // if TOP was lowered below the running count.
-            let top = self.top as u32;
+            // Wrap at TOP, or at 0xFFFF first if TOP was lowered below the
+            // running count.
+            let top = match_top;
             let (cnt, wraps) = counter::advance(old_tcnt as u32, interval, top, 0xFFFF);
-            if wraps > 0 {
+            // CTC (mode 12) sets TOVn only when the counter passes 0xFFFF.
+            if wraps > 0 && (mode != 12 || top == 0xFFFF || old_tcnt as u32 > top) {
                 self.tov = 1;
             }
             self.tcnt = cnt as u16;
@@ -344,11 +379,6 @@ impl Timer16 {
         }
 
         // Wrap-aware compare match B/C flags (unconditional)
-        let match_top = if self.ctc {
-            self.ocr_a as u32
-        } else {
-            self.top as u32
-        };
         for (ocr, flag) in [
             (self.ocr_b as u32, &mut self.ocf_b),
             (self.ocr_c as u32, &mut self.ocf_c),
@@ -394,18 +424,15 @@ impl Timer16 {
         if self.prescale == 0 || self.com_a != 1 {
             return 0.0;
         }
-        let wgm = ((self.wgm[3] as u8) << 3)
-            | ((self.wgm[2] as u8) << 2)
-            | ((self.wgm[1] as u8) << 1)
-            | (self.wgm[0] as u8);
-        // CTC modes: 4 (OCRnA), 12 (ICRn - not commonly used for tone)
-        if wgm != 4 && wgm != 12 {
+        // CTC modes: 4 (TOP = OCRnA), 12 (TOP = ICRn)
+        if !matches!(self.wgm_mode(), 4 | 12) {
             return 0.0;
         }
-        if self.ocr_a == 0 {
+        let top = self.effective_top();
+        if top == 0 {
             return 0.0;
         }
-        clock as f32 / (2.0 * self.prescale as f32 * (self.ocr_a as f32 + 1.0))
+        clock as f32 / (2.0 * self.prescale as f32 * (top as f32 + 1.0))
     }
 
     /// Capture state for save state.
@@ -439,8 +466,11 @@ impl Timer16 {
         }
     }
 
-    /// Restore state from save state.
-    pub fn load_state(&mut self, s: &crate::savestate::Timer16State) {
+    /// Restore state from save state. `data` is the restored data space, which
+    /// holds ICRn (it is not part of [`Timer16State`](crate::savestate::Timer16State)).
+    pub fn load_state(&mut self, s: &crate::savestate::Timer16State, data: &[u8]) {
+        let icr = self.icr_addr() as usize;
+        self.icr = u16::from_le_bytes([data[icr], data[icr + 1]]);
         self.tick = s.tick;
         self.prescale = s.prescale;
         self.tcnt = s.tcnt;
