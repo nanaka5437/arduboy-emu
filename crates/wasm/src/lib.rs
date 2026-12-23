@@ -22,6 +22,8 @@ pub struct AbEmu {
     ard: Arduboy,
     /// Scratch buffer reused by [`AbEmu::render_audio`].
     audio_scratch: Vec<f32>,
+    /// Left/right phase (0..1) of tones made by a timer's output pin.
+    tone_phase: [f32; 2],
     /// Active GIF recording, if any.
     gif: Option<arduboy_core::gif::GifEncoder>,
 }
@@ -36,6 +38,7 @@ impl AbEmu {
         AbEmu {
             ard: Arduboy::new(),
             audio_scratch: Vec::new(),
+            tone_phase: [0.0; 2],
             gif: None,
         }
     }
@@ -67,6 +70,7 @@ impl AbEmu {
         };
         self.ard = next;
         self.gif = None;
+        self.tone_phase = [0.0; 2];
         Ok(())
     }
 
@@ -120,6 +124,9 @@ impl AbEmu {
     pub fn render_audio(&mut self, sample_rate: u32, volume: f32) -> Vec<f32> {
         if sample_rate == 0 || !volume.is_finite() || volume <= 0.0 {
             return Vec::new();
+        }
+        if !self.ard.audio_buf.needs_render() {
+            return self.render_timer_tone(sample_rate, volume);
         }
         let mut scratch = std::mem::take(&mut self.audio_scratch);
         self.ard
@@ -254,6 +261,35 @@ impl AbEmu {
         SCREEN_HEIGHT as u32
     }
 
+    /// One frame of the square waves a timer produces by toggling its output pin
+    /// on compare match. No instruction writes the pin, so the edge buffer does
+    /// not see them. Empty if no timer is generating a tone.
+    fn render_timer_tone(&mut self, sample_rate: u32, volume: f32) -> Vec<f32> {
+        let (left, right) = self.ard.get_audio_tone();
+        if left <= 0.0 && right <= 0.0 {
+            return Vec::new();
+        }
+        let amp = volume.clamp(0.0, 1.0);
+        let mut next = |channel: usize, freq: f32| -> Option<f32> {
+            if freq <= 0.0 {
+                return None;
+            }
+            let phase = &mut self.tone_phase[channel];
+            *phase = (*phase + freq / sample_rate as f32) % 1.0;
+            Some(if *phase < 0.5 { amp } else { -amp })
+        };
+        let pairs = (sample_rate as usize / 60).max(1);
+        let mut out = Vec::with_capacity(pairs * 2);
+        for _ in 0..pairs {
+            let l = next(0, left);
+            let r = next(1, right);
+            // A single tone plays on both channels.
+            out.push(l.or(r).unwrap_or(0.0));
+            out.push(r.or(l).unwrap_or(0.0));
+        }
+        out
+    }
+
     /// Detect the CPU from a HEX string and build a fresh core with it loaded.
     fn build_from_hex(hex: &str) -> Result<Arduboy, JsValue> {
         let mut tmp = vec![0xFFu8; arduboy_core::FLASH_SIZE];
@@ -281,5 +317,30 @@ impl AbEmu {
 impl Default for AbEmu {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardware_timer_tone_is_audible() {
+        let mut emu = AbEmu::new();
+        assert!(emu.render_audio(48_000, 0.5).is_empty());
+
+        // Timer3 CTC, toggle OC3A, clk/8, OCR3A = 999: 1000 Hz
+        for (addr, value) in [(0x99, 0x03), (0x98, 0xE7), (0x90, 0x40), (0x91, 0x0A)] {
+            emu.ard.write_data(addr, value);
+        }
+        let mut samples = Vec::new();
+        for _ in 0..60 {
+            emu.run_frame();
+            samples.extend(emu.render_audio(48_000, 0.5));
+        }
+        assert_eq!(samples.len(), 48_000 * 2);
+        let left: Vec<f32> = samples.iter().step_by(2).copied().collect();
+        let rising = left.windows(2).filter(|w| w[0] < 0.0 && w[1] > 0.0).count();
+        assert!((995..=1005).contains(&rising), "{rising} Hz");
     }
 }
