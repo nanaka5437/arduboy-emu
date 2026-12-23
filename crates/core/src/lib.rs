@@ -619,8 +619,18 @@ impl Arduboy {
 
     /// Reset the CPU and all peripherals to power-on state.
     ///
-    /// Flash and FX flash data are preserved (they represent ROM content).
+    /// Flash and FX flash data are preserved (they represent ROM content), and so
+    /// are the button levels: a button held during the reset is still held after it.
     pub fn reset(&mut self) {
+        // A 32u4 driving a PCD8544 maps the buttons to other pins, and the display
+        // type is detected again after the reset, so start from "all released".
+        if self.cpu_type == CpuType::Atmega32u4 && self.display_type == DisplayType::Pcd8544 {
+            self.pin_b = 0xFF;
+            self.pin_c = 0xFF;
+            self.pin_d = 0xFF;
+            self.pin_e = 0xFF;
+            self.pin_f = 0xFF;
+        }
         self.cpu = Cpu::new();
         self.mem.data.fill(0);
         let data_size = REG_COUNT + IO_SIZE + self.sram_size;
@@ -645,13 +655,10 @@ impl Arduboy {
         self.pll.reset();
         self.adc.reset();
         self.eeprom_ctrl.reset();
-        self.pin_b = 0xFF;
-        self.pin_c = 0xFF;
-        self.pin_d = 0xFF;
-        self.pin_e = 0xFF;
-        self.pin_f = 0xFF;
         self.spi_out.clear();
         self.spdr_in = 0;
+        // The port pins float during reset, which releases the FX chip select.
+        self.fx_flash.deselect();
         self.fx_cs_prev = true;
         // Default Gamebuino Classic: DC=PC2, CS=PC1
         self.pcd_cs_bit = if self.cpu_type == CpuType::Atmega328p {
