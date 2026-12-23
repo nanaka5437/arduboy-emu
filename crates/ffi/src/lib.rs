@@ -363,7 +363,7 @@ pub extern "C" fn abemu_reset(h: *mut Emu) {
     }
 }
 
-/// Run one video frame of emulation (~216000 cycles at 16 MHz).
+/// Run one video frame of emulation (1/60 s; call it 60 times per second).
 #[no_mangle]
 pub extern "C" fn abemu_run_frame(h: *mut Emu) {
     ffi_guard((), || {

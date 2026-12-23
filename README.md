@@ -236,10 +236,10 @@ arduboy-emu/
 
 ### Emulation Loop
 
-Each frame (~13.5 ms at 60 FPS):
+Each frame (~16.7 ms, 60 FPS):
 
 1. Poll keyboard and gamepad → set GPIO pin states
-2. Execute CPU instructions until 216,000 cycles elapsed (with breakpoint checks)
+2. Execute CPU instructions until 266,666 cycles elapsed (with breakpoint checks)
 3. Flush SPI buffer → route bytes to display or FX flash
 4. Update timers and fire pending interrupts
 5. Read tone frequency (Timer3 / Timer1 / GPIO) → update stereo audio

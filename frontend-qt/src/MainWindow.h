@@ -7,6 +7,7 @@
 #include <QVector>
 
 #include "EmulatorCore.h"
+#include "FramePacer.h"
 #include "GamepadInput.h"
 
 class QTimer;
@@ -67,6 +68,7 @@ private:
     DisplayWidget *m_display = nullptr;
     AudioOutput *m_audio = nullptr;
     QTimer *m_timer = nullptr;
+    FramePacer m_pacer;
     GamepadInput m_gamepad;
     QVector<float> m_audioBuf;
 

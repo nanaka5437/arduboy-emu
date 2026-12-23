@@ -161,7 +161,7 @@ void MobileEmulator::setStatus(const QString &status) {
 }
 
 void MobileEmulator::tick() {
-    if (!m_core.isLoaded())
+    if (!m_core.isLoaded() || !m_pacer.due())
         return;
     m_core.runFrame();
     {

@@ -157,6 +157,10 @@ pub fn detect_cpu_type(flash: &[u8]) -> CpuType {
 pub const SREG_C: u8 = 0;
 /// Zero flag bit.
 pub const SREG_Z: u8 = 1;
+/// CPU cycles emulated by one [`Arduboy::run_frame`] call. Frontends call it 60
+/// times per second, so emulated time and audio advance in real time.
+pub const CYCLES_PER_FRAME: u64 = CLOCK_HZ as u64 / 60;
+
 /// Negative flag bit.
 pub const SREG_N: u8 = 2;
 /// Two's-complement overflow flag bit.
@@ -782,10 +786,9 @@ impl Arduboy {
     /// Calling it again after a breakpoint stop resumes past that breakpoint.
     /// A watchpoint hit has to be taken from [`debugger`](Self::debugger) first.
     ///
-    /// One frame is ~13.5ms (216000 cycles at 16MHz).
+    /// One frame is [`CYCLES_PER_FRAME`] cycles, 1/60 s.
     pub fn run_frame(&mut self) {
-        let cycles = (CLOCK_HZ as u64 * 135) / 10000; // 216000
-        let end_tick = self.cpu.tick + cycles;
+        let end_tick = self.cpu.tick + CYCLES_PER_FRAME;
         let mut last_update = self.cpu.tick;
         self.did_reset = false;
         let mut skip_breakpoint = self.resume_from.take() == Some(self.cpu.pc);
@@ -2477,10 +2480,14 @@ mod tests {
         // wdt_enable(WDTO_15MS): WDCE|WDE arm, then WDE with WDP=0 (~256k cycles).
         ard.write_data(WDTCSR_ADDR, (1 << 4) | (1 << 3));
         ard.write_data(WDTCSR_ADDR, 1 << 3);
-        // Flash is all-NOP, so the dog is never pet. Two frames (~432k cycles)
-        // comfortably exceed the ~256k-cycle timeout.
-        ard.run_frame();
-        ard.run_frame();
+        // Flash is all-NOP, so the dog is never pet and bites after ~256k cycles.
+        // run_frame returns at the reset, before the program runs again.
+        for _ in 0..2 {
+            ard.run_frame();
+            if ard.cpu.tick == 0 {
+                break;
+            }
+        }
         // A watchdog system reset clears RAM, latches WDRF, and restarts at 0.
         assert_eq!(ard.mem.data[marker], 0x00);
         assert_eq!(

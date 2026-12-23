@@ -1947,7 +1947,7 @@ fn run_step_mode(args: &[String], arduboy: &mut Arduboy) {
     println!("Commands:");
     println!("  <Enter>/<N>  Step 1 or N instructions");
     println!("  r/run        Run to breakpoint/watchpoint");
-    println!("  f/frame      Run one frame (216000 cycles)");
+    println!("  f/frame      Run one frame (1/60 s, 266666 cycles)");
     println!("  d/dump       Register dump");
     println!("  ram <addr> [len]  Hex dump (default len=128)");
     println!("  io           Show non-zero I/O registers");
