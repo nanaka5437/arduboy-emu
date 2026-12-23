@@ -33,13 +33,15 @@ pub fn parse_arduboy(data: &[u8]) -> Result<ArduboyFile, String> {
     let mut result = ArduboyFile::default();
     result.files = files.clone();
 
-    // Find hex file
-    for (name, content) in &files {
-        let lower = name.to_lowercase();
-        if lower.ends_with(".hex") {
-            result.hex = Some(String::from_utf8_lossy(content).into_owned());
-        }
-    }
+    // Sorted names keep every fallback below independent of HashMap order.
+    let mut names: Vec<&String> = files.keys().collect();
+    names.sort();
+    let find = |matches: &dyn Fn(&str) -> bool| -> Option<Vec<u8>> {
+        names
+            .iter()
+            .find(|name| matches(&name.to_lowercase()))
+            .map(|name| files[*name].clone())
+    };
 
     // Parse info.json (simple key extraction, no full JSON parser)
     if let Some(info_data) = files.get("info.json").or_else(|| files.get("INFO.JSON")) {
@@ -51,57 +53,36 @@ pub fn parse_arduboy(data: &[u8]) -> Result<ArduboyFile, String> {
             .or_else(|| extract_json_string(&info_str, "developer"))
             .unwrap_or_default();
 
-        // Use info.json field names to find exact files
-        if let Some(data_name) = extract_json_string(&info_str, "flashdata") {
-            if let Some(content) = files.get(&data_name) {
-                result.fx_data = Some(content.clone());
-            }
-        }
-        if let Some(save_name) = extract_json_string(&info_str, "flashsave") {
-            if let Some(content) = files.get(&save_name) {
-                result.fx_save = Some(content.clone());
-            }
-        }
+        // Take the program and its flash images from the same "binaries" entry:
+        // the first one with flash data, or else the first one listed.
+        let binary = enclosing_object(&info_str, "flashdata").unwrap_or(&info_str);
+        let file_for = |key: &str| {
+            extract_json_string(binary, key)
+                .and_then(|name| files.get(&name))
+                .cloned()
+        };
+        result.hex = extract_json_string(binary, "filename")
+            .filter(|name| name.to_lowercase().ends_with(".hex"))
+            .and_then(|name| files.get(&name))
+            .map(|content| String::from_utf8_lossy(content).into_owned());
+        result.fx_data = file_for("flashdata");
+        result.fx_save = file_for("flashsave");
     }
 
-    // Find FX data (fallback if not found via info.json): prefer *-fx.bin, then *-data.bin, then *.bin
-    if result.fx_data.is_none() {
-        for (name, content) in &files {
-            let lower = name.to_lowercase();
-            if lower.ends_with("-fx.bin") {
-                result.fx_data = Some(content.clone());
-                break;
-            }
-        }
+    if result.hex.is_none() {
+        result.hex = find(&|n| n.ends_with(".hex"))
+            .map(|content| String::from_utf8_lossy(&content).into_owned());
     }
+    // FX data: prefer *-fx.bin, then *-data.bin, then any other *.bin
     if result.fx_data.is_none() {
-        for (name, content) in &files {
-            let lower = name.to_lowercase();
-            if lower.ends_with("-data.bin") {
-                result.fx_data = Some(content.clone());
-                break;
-            }
-        }
+        result.fx_data = find(&|n| n.ends_with("-fx.bin"))
+            .or_else(|| find(&|n| n.ends_with("-data.bin")))
+            .or_else(|| {
+                find(&|n| n.ends_with(".bin") && !n.contains("info") && !n.contains("save"))
+            });
     }
-    if result.fx_data.is_none() {
-        for (name, content) in &files {
-            let lower = name.to_lowercase();
-            if lower.ends_with(".bin") && !lower.contains("info") && !lower.contains("save") {
-                result.fx_data = Some(content.clone());
-                break;
-            }
-        }
-    }
-
-    // Find FX save (fallback if not found via info.json)
     if result.fx_save.is_none() {
-        for (name, content) in &files {
-            let lower = name.to_lowercase();
-            if lower.ends_with("-save.bin") {
-                result.fx_save = Some(content.clone());
-                break;
-            }
-        }
+        result.fx_save = find(&|n| n.ends_with("-save.bin"));
     }
 
     if result.hex.is_none() {
@@ -109,6 +90,15 @@ pub fn parse_arduboy(data: &[u8]) -> Result<ArduboyFile, String> {
     }
 
     Ok(result)
+}
+
+/// The innermost `{...}` around the first occurrence of `"key"`, assuming that
+/// object holds no nested objects (true for `binaries` entries).
+fn enclosing_object<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    let at = json.find(&format!("\"{}\"", key))?;
+    let start = json[..at].rfind('{')?;
+    let end = at + json[at..].find('}')?;
+    Some(&json[start..end])
 }
 
 /// Simple JSON string value extractor (no full parser).
@@ -146,7 +136,7 @@ fn read_zip(data: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
     // Walk Central Directory entries to get reliable sizes + local header offsets
     let mut cd_pos = cd_offset;
     for _ in 0..cd_count {
-        if cd_pos + 46 > data.len() {
+        if cd_pos.saturating_add(46) > data.len() {
             break;
         }
         let sig = u32_le(data, cd_pos);
@@ -171,13 +161,17 @@ fn read_zip(data: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
 
         cd_pos = cd_name_start + name_len + extra_len_cd + comment_len;
 
-        // Skip directories
+        // Skip directories and the resource forks macOS adds ("__MACOSX/._game.hex")
+        let base = name.rsplit('/').next().unwrap_or(&name);
+        if name.starts_with("__MACOSX/") || base.starts_with("._") {
+            continue;
+        }
         if name.ends_with('/') || (comp_size == 0 && _uncomp_size == 0) {
             continue;
         }
 
         // Read data from local file header position
-        if local_offset + 30 > data.len() {
+        if local_offset.saturating_add(30) > data.len() {
             continue;
         }
         let local_sig = u32_le(data, local_offset);
@@ -187,7 +181,7 @@ fn read_zip(data: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
         let local_name_len = u16_le(data, local_offset + 26) as usize;
         let local_extra_len = u16_le(data, local_offset + 28) as usize;
         let data_start = local_offset + 30 + local_name_len + local_extra_len;
-        if data_start + comp_size > data.len() {
+        if data_start.saturating_add(comp_size) > data.len() {
             continue;
         }
         let compressed = &data[data_start..data_start + comp_size];
@@ -200,7 +194,7 @@ fn read_zip(data: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
         };
 
         // Strip directory prefix for simpler lookup
-        let simple_name = name.rsplit('/').next().unwrap_or(&name).to_string();
+        let simple_name = base.to_string();
         files.insert(simple_name, file_data.clone());
         if name.contains('/') {
             files.insert(name, file_data);
