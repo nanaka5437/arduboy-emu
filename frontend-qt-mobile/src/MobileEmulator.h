@@ -45,6 +45,10 @@ signals:
 
 private:
     void setStatus(const QString &status);
+    void loadPath(const QString &path);
+    // Store `rom` in the app's data directory and load it from there.
+    void loadCopy(const QString &name, const QByteArray &rom);
+    void saveEeprom();
     void tick();
 
     EmulatorCore m_core;
@@ -53,7 +57,7 @@ private:
     QImage m_frontFrame;
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_downloadReply = nullptr;
-    QString m_downloadedRomPath;
+    QString m_romCopyPath;
     QTimer *m_timer = nullptr;
     FramePacer m_pacer;
     QVector<float> m_audioSamples;
