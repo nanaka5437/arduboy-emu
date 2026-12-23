@@ -45,6 +45,7 @@ signals:
 
 private:
     void setStatus(const QString &status);
+    void cancelDownload();
     void loadPath(const QString &path);
     // Store `rom` in the app's data directory and load it from there.
     void loadCopy(const QString &name, const QByteArray &rom);
