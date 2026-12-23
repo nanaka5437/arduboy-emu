@@ -588,7 +588,53 @@ fn find_game_index(games: &[String], current: &str) -> Option<usize> {
     })
 }
 
+/// Build a machine with `game` in it. `cpu` overrides the detected CPU type.
+fn build_machine(game: &LoadedGame, cpu: Option<CpuType>, debug: bool) -> Result<Arduboy, String> {
+    let detect = || -> Result<CpuType, String> {
+        if let Some(ref elf_bytes) = game.elf_data {
+            let elf =
+                arduboy_core::elf::parse_elf(elf_bytes).map_err(|e| format!("ELF parse: {}", e))?;
+            Ok(detect_cpu_type(&elf.flash))
+        } else {
+            let mut tmp = vec![0u8; 32768];
+            arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp)
+                .map_err(|e| format!("HEX parse: {}", e))?;
+            Ok(detect_cpu_type(&tmp))
+        }
+    };
+    let mut machine = Arduboy::new_with_cpu(match cpu {
+        Some(cpu) => cpu,
+        None => detect()?,
+    });
+    machine.debug = debug;
+    if let Some(ref elf_bytes) = game.elf_data {
+        machine
+            .load_elf(elf_bytes)
+            .map_err(|e| format!("ELF parse: {}", e))?;
+    } else {
+        machine
+            .load_hex(&game.hex_str)
+            .map_err(|e| format!("HEX parse: {}", e))?;
+    }
+    load_game_fx(&mut machine, game, debug);
+    Ok(machine)
+}
+
+/// Replace the running machine, keeping the user's debugger and audio setup.
+fn install_machine(arduboy: &mut Arduboy, mut next: Arduboy) {
+    next.debug = arduboy.debug;
+    next.breakpoints = std::mem::take(&mut arduboy.breakpoints);
+    std::mem::swap(&mut next.debugger, &mut arduboy.debugger);
+    std::mem::swap(&mut next.profiler, &mut arduboy.profiler);
+    next.audio_buf.filters_enabled = arduboy.audio_buf.filters_enabled;
+    next.audio_buf.crossfeed = arduboy.audio_buf.crossfeed;
+    *arduboy = next;
+}
+
 /// Load a game into the emulator, returning the new hex_path and title.
+///
+/// The game goes into a fresh machine, so EEPROM and FX flash of the previous
+/// one cannot leak into it, and a broken file leaves the running game alone.
 fn switch_game(
     arduboy: &mut Arduboy,
     path: &str,
@@ -601,47 +647,16 @@ fn switch_game(
         save_eeprom(arduboy, eep_path_old, debug);
     }
     let game = load_game_file(path, None, debug)?;
-
-    // Auto-detect CPU type for the new game (supports both .elf and .hex/.arduboy)
-    let detected = if let Some(ref elf_bytes) = game.elf_data {
-        if let Ok(elf) = arduboy_core::elf::parse_elf(elf_bytes) {
-            detect_cpu_type(&elf.flash)
-        } else {
-            arduboy.cpu_type
-        }
-    } else {
-        let mut tmp = vec![0u8; 32768];
-        if arduboy_core::hex::parse_hex(&game.hex_str, &mut tmp).is_ok() {
-            detect_cpu_type(&tmp)
-        } else {
-            arduboy.cpu_type
-        }
-    };
-
-    // If CPU type changed, reinitialize Arduboy entirely
-    if detected != arduboy.cpu_type {
-        let was_debug = arduboy.debug;
-        *arduboy = Arduboy::new_with_cpu(detected);
-        arduboy.debug = was_debug;
-        if detected == CpuType::Atmega328p {
+    let next = build_machine(&game, None, debug)?;
+    if next.cpu_type != arduboy.cpu_type {
+        if next.cpu_type == CpuType::Atmega328p {
             eprintln!("CPU: ATmega328P (Gamebuino Classic mode)");
         } else {
             eprintln!("CPU: ATmega32u4 (Arduboy mode)");
         }
-    } else {
-        arduboy.reset();
     }
+    install_machine(arduboy, next);
 
-    if let Some(ref elf_bytes) = game.elf_data {
-        arduboy
-            .load_elf(elf_bytes)
-            .map_err(|e| format!("ELF parse: {}", e))?;
-    } else {
-        arduboy
-            .load_hex(&game.hex_str)
-            .map_err(|e| format!("HEX parse: {}", e))?;
-    }
-    load_game_fx(arduboy, &game, debug);
     let new_eep = eeprom_path(&game.hex_path);
     if !no_save {
         load_eeprom(arduboy, &new_eep, debug);
@@ -656,6 +671,30 @@ fn switch_game(
         game.title
     };
     Ok((game.hex_path, title, new_eep))
+}
+
+/// Load the current game's file again, e.g. after rebuilding it.
+fn reload_game(
+    arduboy: &mut Arduboy,
+    path: &str,
+    fx_override: Option<&str>,
+    eep_path: &str,
+    no_save: bool,
+    debug: bool,
+) -> Result<(), String> {
+    if !no_save && arduboy.eeprom_dirty {
+        save_eeprom(arduboy, eep_path, debug);
+    }
+    let game = load_game_file(path, fx_override, debug)?;
+    let mut next = build_machine(&game, Some(arduboy.cpu_type), debug)?;
+    // Same game: EEPROM contents stay, even with --no-save.
+    next.load_eeprom(&arduboy.save_eeprom());
+    next.eeprom_dirty = arduboy.eeprom_dirty;
+    install_machine(arduboy, next);
+    if !no_save {
+        load_eeprom(arduboy, eep_path, debug);
+    }
+    Ok(())
 }
 
 // ─── Main ───────────────────────────────────────────────────────────────────
@@ -893,6 +932,7 @@ fn main() {
             serial_enabled,
             &game.hex_path,
             &game.title,
+            fx_override,
             no_save,
             lcd_start,
             no_blur,
@@ -923,10 +963,12 @@ fn run_gui(
     serial_enabled: bool,
     hex_path: &str,
     game_title: &str,
+    fx_override: Option<&str>,
     no_save: bool,
     lcd_start: bool,
     no_blur: bool,
 ) {
+    let mut cur_fx = fx_override.map(str::to_string);
     let mut cur_hex_path = hex_path.to_string();
     let mut scale = initial_scale;
     let mut scaled_w = SCREEN_WIDTH * scale;
@@ -1265,30 +1307,18 @@ fn run_gui(
         // Reload (R)
         let rk = window.is_key_down(Key::R);
         if rk && !prev_r {
-            // Save EEPROM before reload
-            if !no_save && arduboy.eeprom_dirty {
-                save_eeprom(arduboy, &eep_path, debug);
-            }
-            // Reload the game file
-            match load_game_file(&cur_hex_path, None, debug) {
-                Ok(game) => {
-                    arduboy.reset();
-                    let load_res = if let Some(ref elf_bytes) = game.elf_data {
-                        arduboy.load_elf(elf_bytes).map(|_| ())
-                    } else {
-                        arduboy.load_hex(&game.hex_str).map(|_| ())
-                    };
-                    if let Err(e) = load_res {
-                        eprintln!("Reload error: {}", e);
-                    } else {
-                        load_game_fx(arduboy, &game, debug);
-                        if !no_save {
-                            load_eeprom(arduboy, &eep_path, debug);
-                        }
-                        rewind.clear();
-                        frame_count = 0;
-                        eprintln!("Reloaded: {}", cur_hex_path);
-                    }
+            match reload_game(
+                arduboy,
+                &cur_hex_path,
+                cur_fx.as_deref(),
+                &eep_path,
+                no_save,
+                debug,
+            ) {
+                Ok(()) => {
+                    rewind.clear();
+                    frame_count = 0;
+                    eprintln!("Reloaded: {}", cur_hex_path);
                 }
                 Err(e) => eprintln!("Reload error: {}", e),
             }
@@ -1321,6 +1351,7 @@ fn run_gui(
             match switch_game(arduboy, &path, &eep_path, no_save, debug) {
                 Ok((hp, title, ep)) => {
                     cur_hex_path = hp;
+                    cur_fx = None; // --fx belongs to the first game
                     eep_path = ep;
                     state_path = arduboy_core::savestate::state_path(&cur_hex_path);
                     title_base = make_title(&title);
@@ -1350,6 +1381,7 @@ fn run_gui(
             match switch_game(arduboy, &path, &eep_path, no_save, debug) {
                 Ok((hp, title, ep)) => {
                     cur_hex_path = hp;
+                    cur_fx = None; // --fx belongs to the first game
                     eep_path = ep;
                     state_path = arduboy_core::savestate::state_path(&cur_hex_path);
                     title_base = make_title(&title);
@@ -2484,5 +2516,75 @@ fn print_display(arduboy: &Arduboy) {
         }
         l.push('|');
         println!("{}", l);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAME: &str = ":02000000AABB99\n:00000001FF\n";
+
+    /// A scratch directory holding `files`; removed on drop.
+    struct Dir(std::path::PathBuf);
+    impl Dir {
+        fn new(name: &str, files: &[(&str, &[u8])]) -> Self {
+            let dir = env::temp_dir().join(format!("arduboy-{}-{}", name, std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            for (file, body) in files {
+                fs::write(dir.join(file), body).unwrap();
+            }
+            Dir(dir)
+        }
+        fn path(&self, file: &str) -> String {
+            self.0.join(file).to_string_lossy().into_owned()
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn switching_does_not_carry_eeprom_or_fx_over() {
+        let dir = Dir::new("switch", &[("b.hex", GAME.as_bytes())]);
+        let mut a = Arduboy::new();
+        a.load_fx_data(&[1, 2, 3]);
+        a.mem.eeprom[0] = 0x42;
+        a.breakpoints.push(7);
+        switch_game(&mut a, &dir.path("b.hex"), &dir.path("a.eep"), false, false).unwrap();
+        assert_eq!(a.mem.flash[..2], [0xAA, 0xBB]);
+        assert_eq!(a.mem.eeprom[0], 0xFF);
+        assert!(!a.fx_flash.loaded);
+        assert_eq!(a.breakpoints, [7]);
+    }
+
+    #[test]
+    fn a_broken_file_leaves_the_running_game_alone() {
+        let dir = Dir::new("broken", &[("b.hex", b":02000000AABB00\n")]);
+        let mut a = Arduboy::new();
+        a.load_hex(GAME).unwrap();
+        a.run_frame();
+        let tick = a.cpu.tick;
+        let (bad, eep) = (dir.path("b.hex"), dir.path("a.eep"));
+        assert!(switch_game(&mut a, &bad, &eep, false, false).is_err());
+        assert!(reload_game(&mut a, &bad, None, &eep, false, false).is_err());
+        assert_eq!(a.cpu.tick, tick);
+        assert_eq!(a.mem.flash[..2], [0xAA, 0xBB]);
+    }
+
+    #[test]
+    fn reload_honours_the_fx_override_and_keeps_eeprom() {
+        let dir = Dir::new(
+            "reload",
+            &[("a.hex", GAME.as_bytes()), ("other.bin", &[9; 256])],
+        );
+        let mut a = Arduboy::new();
+        a.mem.eeprom[0] = 0x42;
+        let fx = dir.path("other.bin");
+        reload_game(&mut a, &dir.path("a.hex"), Some(&fx), "", true, false).unwrap();
+        assert_eq!(a.fx_flash.data.last(), Some(&9));
+        assert_eq!(a.mem.eeprom[0], 0x42);
     }
 }
