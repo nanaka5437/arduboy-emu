@@ -562,9 +562,12 @@ impl Arduboy {
 
     /// Load an Intel HEX file into flash memory and reset the CPU.
     ///
-    /// Returns the number of bytes loaded on success.
+    /// Returns the number of bytes loaded on success. Flash outside the image is
+    /// erased (0xFF); on error the current program is left untouched.
     pub fn load_hex(&mut self, hex_str: &str) -> Result<usize, String> {
-        let size = hex::parse_hex(hex_str, &mut self.mem.flash)?;
+        let mut flash = vec![0xFF; self.mem.flash.len()];
+        let size = hex::parse_hex(hex_str, &mut flash)?;
+        self.mem.flash = flash;
         self.reset();
         Ok(size)
     }
