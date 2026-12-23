@@ -44,7 +44,8 @@ pub struct Timer8 {
     ocr0a: u8,
     ocr0b: u8,
     tcnt_shadow: u8,
-    // Interrupt flags
+    // Interrupt flags: 0 or 1, as in TIFRn. Events that occur while a flag is
+    // already set are lost, exactly like on the hardware.
     tov0: u32,
     ocf0a: u32,
     ocf0b: u32,
@@ -222,17 +223,17 @@ impl Timer8 {
         if overflows > 0 {
             self.dbg_ovf_count = self.dbg_ovf_count.saturating_add(overflows);
             if self.mode != 2 {
-                self.tov0 = self.tov0.saturating_add(overflows);
+                self.tov0 = 1;
             }
         }
 
         let matches_a = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0a as u32);
         if matches_a > 0 {
-            self.ocf0a = self.ocf0a.saturating_add(matches_a);
+            self.ocf0a = 1;
         }
         let matches_b = counter::hits(old_cnt, interval, top, 0xFF, self.ocr0b as u32);
         if matches_b > 0 {
-            self.ocf0b = self.ocf0b.saturating_add(matches_b);
+            self.ocf0b = 1;
         }
 
         self.tcnt_shadow = remainder as u8;
@@ -252,17 +253,17 @@ impl Timer8 {
     /// Priority order matches ATmega328P datasheet: COMPA > COMPB > OVF.
     pub fn check_interrupt(&mut self) -> Option<u16> {
         if self.ocf0a > 0 && self.ocie0a {
-            self.ocf0a = self.ocf0a.saturating_sub(1);
+            self.ocf0a = 0;
             self.dbg_int_fire_count += 1;
             return Some(self.addrs.int_compa);
         }
         if self.ocf0b > 0 && self.ocie0b {
-            self.ocf0b = self.ocf0b.saturating_sub(1);
+            self.ocf0b = 0;
             self.dbg_int_fire_count += 1;
             return Some(self.addrs.int_compb);
         }
         if self.tov0 > 0 && self.toie0 {
-            self.tov0 = self.tov0.saturating_sub(1);
+            self.tov0 = 0;
             self.dbg_int_fire_count += 1;
             return Some(self.addrs.int_ovf);
         }
