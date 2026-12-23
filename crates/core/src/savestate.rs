@@ -14,7 +14,8 @@
 //! +------------------+
 //! | CPU type         |  u8 (0 = ATmega32u4, 1 = ATmega328P)
 //! +------------------+
-//! | Compressed data  |  deflate-compressed bincode payload
+//! | Compressed data  |  deflate-compressed bincode payload: SaveState, then
+//! |                  |  optionally Ssd1306Ext
 //! +------------------+
 //! ```
 
@@ -152,6 +153,15 @@ pub struct Ssd1306State {
     pub contrast: u8,
 }
 
+/// SSD1306 state that format version 1 did not have originally. It is appended
+/// after the [`SaveState`] payload, where older builds ignore it.
+#[derive(Serialize, Deserialize)]
+pub struct Ssd1306Ext {
+    pub vram: Vec<u8>,
+    pub addr_mode: u8,
+    pub blanked: bool,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Pcd8544State {
     pub framebuffer: Vec<u8>,
@@ -226,6 +236,10 @@ pub struct SaveState {
     pub led_rx: bool,
     pub audio_left_level: bool,
     pub audio_right_level: bool,
+
+    /// `None` for states written before this was recorded.
+    #[serde(skip)]
+    pub display_ext: Option<Ssd1306Ext>,
 }
 
 // ─── Serialization ──────────────────────────────────────────────────────────
@@ -236,7 +250,11 @@ pub struct SaveState {
 /// This is the same container [`save_to_file`] writes, so blobs are
 /// interchangeable between the desktop (file) and web (IndexedDB/bytes) paths.
 pub fn save_to_bytes(state: &SaveState, cpu_type_byte: u8) -> Result<Vec<u8>, String> {
-    let payload = bincode::serialize(state).map_err(|e| format!("Serialize error: {}", e))?;
+    let mut payload = bincode::serialize(state).map_err(|e| format!("Serialize error: {}", e))?;
+    if let Some(ext) = &state.display_ext {
+        bincode::serialize_into(&mut payload, ext)
+            .map_err(|e| format!("Serialize error: {}", e))?;
+    }
 
     let compressed = miniz_oxide::deflate::compress_to_vec(&payload, 6);
 
@@ -277,7 +295,14 @@ pub fn load_from_bytes(data: &[u8], expected_cpu_type: u8) -> Result<SaveState, 
     let decompressed = miniz_oxide::inflate::decompress_to_vec(&data[9..])
         .map_err(|e| format!("Decompress error: {:?}", e))?;
 
-    bincode::deserialize(&decompressed).map_err(|e| format!("Deserialize error: {}", e))
+    let mut rest = decompressed.as_slice();
+    let mut state: SaveState =
+        bincode::deserialize_from(&mut rest).map_err(|e| format!("Deserialize error: {}", e))?;
+    if !rest.is_empty() {
+        state.display_ext =
+            Some(bincode::deserialize(rest).map_err(|e| format!("Deserialize error: {}", e))?);
+    }
+    Ok(state)
 }
 
 // ─── File I/O ───────────────────────────────────────────────────────────────
