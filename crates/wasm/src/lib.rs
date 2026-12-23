@@ -81,7 +81,7 @@ impl AbEmu {
         self.ard.reset();
     }
 
-    /// Run one video frame (~216000 cycles at 16 MHz).
+    /// Run one video frame (1/60 s; call it 60 times per second).
     #[wasm_bindgen(js_name = runFrame)]
     pub fn run_frame(&mut self) {
         self.ard.run_frame();

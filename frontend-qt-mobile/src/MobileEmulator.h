@@ -9,6 +9,7 @@
 
 #include "AudioOutput.h"
 #include "EmulatorCore.h"
+#include "FramePacer.h"
 
 class QTimer;
 class QPainter;
@@ -54,6 +55,7 @@ private:
     QNetworkReply *m_downloadReply = nullptr;
     QString m_downloadedRomPath;
     QTimer *m_timer = nullptr;
+    FramePacer m_pacer;
     QVector<float> m_audioSamples;
     QString m_status = QStringLiteral("Open a ROM to start");
 };

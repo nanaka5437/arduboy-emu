@@ -328,14 +328,14 @@ fn timer0_overflow_interrupt_counts() {
     let count = ard.mem.data[COUNTER as usize];
     println!("timer0 overflow count = {count}");
 
-    // ~2.16M cycles / (256 × 1024) ≈ 8 overflows; deterministic, so pin it.
+    // ~2.67M cycles / (256 × 1024) ≈ 10 overflows; deterministic, so pin it.
     assert_eq!(
         count, GOLDEN_TIMER0_COUNT,
         "Timer0 overflow ISR count changed"
     );
 }
 
-const GOLDEN_TIMER0_COUNT: u8 = 8;
+const GOLDEN_TIMER0_COUNT: u8 = 10;
 
 /// Audio path: configure Timer1 for CTC mode with OC1A toggle (how the Arduboy
 /// tone libraries generate a square wave), and check the frequency the emulator

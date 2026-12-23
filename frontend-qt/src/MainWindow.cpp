@@ -27,7 +27,7 @@
 
 namespace {
 constexpr float kAudioVolume = 0.15f; // matches the desktop frontend
-constexpr int kFrameIntervalMs = 16;  // ~60 fps
+constexpr int kFrameIntervalMs = 16;  // FramePacer trims this to 60 fps
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
@@ -156,7 +156,7 @@ void MainWindow::buildMenus() {
 
 void MainWindow::tick() {
     pollGamepad();
-    if (m_paused || !m_core.isLoaded())
+    if (m_paused || !m_core.isLoaded() || !m_pacer.due())
         return;
 
     m_core.runFrame();
