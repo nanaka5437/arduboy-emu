@@ -2253,7 +2253,11 @@ impl Arduboy {
         let len = s.data.len().min(self.mem.data.len());
         self.mem.data[..len].copy_from_slice(&s.data[..len]);
         let elen = s.eeprom.len().min(self.mem.eeprom.len());
-        self.mem.eeprom[..elen].copy_from_slice(&s.eeprom[..elen]);
+        if self.mem.eeprom[..elen] != s.eeprom[..elen] {
+            // The state's EEPROM differs from what the frontend last persisted.
+            self.eeprom_dirty = true;
+            self.mem.eeprom[..elen].copy_from_slice(&s.eeprom[..elen]);
+        }
 
         // Display
         self.display.load_state(&s.display);
@@ -2320,7 +2324,6 @@ impl Arduboy {
         self.spi_out.clear();
         self.serial_buf.clear();
         self.breakpoint_hit = false;
-        self.eeprom_dirty = false;
     }
 }
 
