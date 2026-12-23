@@ -263,16 +263,21 @@ async function idbGet(store, key) {
   });
 }
 
+// EEPROM images taken from the worker but not yet stored, by ROM name.
+const unsavedEeprom = new Map();
+
 async function persistEeprom() {
   const targetRom = romName;
-  if (!running || !targetRom || !await workerCall('eepromDirty')) return;
-  try {
-    const data = await workerCall('saveEeprom');
-    await idbPut('eeprom', targetRom, data);
-    if (romName === targetRom) {
-      await workerCall('clearEepromDirty');
-    }
-  } catch (e) { /* quota */ }
+  if (running && targetRom) {
+    const data = await workerCall('takeDirtyEeprom');
+    if (data) unsavedEeprom.set(targetRom, data);
+  }
+  for (const [rom, data] of [...unsavedEeprom]) {
+    try {
+      await idbPut('eeprom', rom, data);
+      if (unsavedEeprom.get(rom) === data) unsavedEeprom.delete(rom);
+    } catch (e) { /* quota: retried on the next call */ }
+  }
 }
 
 // ── ROM loading ────────────────────────────────────────────────────────────
@@ -280,12 +285,26 @@ async function loadRom(file) {
   return loadRomBytes(file.name, new Uint8Array(await file.arrayBuffer()));
 }
 
-async function loadRomBytes(name, bytes) {
+// Loads run one at a time: two interleaved ones could mix up their EEPROMs.
+let loadQueue = Promise.resolve();
+
+function loadRomBytes(name, bytes) {
+  const load = loadQueue.then(() => loadRomNow(name, bytes));
+  loadQueue = load.catch(() => {});
+  return load;
+}
+
+async function loadRomNow(name, bytes) {
   await persistEeprom(); // flush the previous game's EEPROM first
+  // Hold the frame loop until the new game's EEPROM is in place. Otherwise it
+  // boots with a blank one, and that could be saved over the stored one.
+  const wasRunning = running;
+  running = false;
   let result;
   try {
     result = await workerCall('loadFile', { name, data: bytes.buffer }, [bytes.buffer]);
   } catch (err) {
+    running = wasRunning;
     setStatus(`Load failed: ${err}`, true);
     return;
   }
@@ -304,9 +323,10 @@ async function loadRomBytes(name, bytes) {
     }
   } catch (e) { /* ignore */ }
 
-  await ensureAudio();
   running = true;
   paused = false;
+  // Not awaited: resume() stays pending until the browser allows audio.
+  ensureAudio().catch((err) => console.warn('Audio unavailable:', err));
   $('pause').textContent = 'Pause';
   setControlsEnabled(true);
   const cpu = result.cpuType === 1 ? 'ATmega328P' : 'ATmega32u4';
