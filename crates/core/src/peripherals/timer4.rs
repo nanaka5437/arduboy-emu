@@ -151,13 +151,9 @@ impl Timer4 {
         self.tcnt = (total % period) as u16 & 0x3FF;
     }
 
-    /// Get TOP value based on WGM mode
+    /// TOP is OCR4C in every waveform mode, including Normal.
     fn get_top(&self) -> u16 {
-        match self.wgm & 0x03 {
-            0 => 0x3FF,      // Normal: count to 10-bit max
-            1 => self.ocr_c, // CTC: OCR4C is TOP
-            _ => self.ocr_c, // PWM modes: OCR4C is TOP
-        }
+        self.ocr_c
     }
 
     /// Get tone frequency if Timer4 is generating audio (CTC mode with toggle).
@@ -187,9 +183,15 @@ impl Timer4 {
     }
 
     /// Handle register reads
-    pub fn read(&self, addr: u16) -> Option<u8> {
+    pub fn read(&mut self, addr: u16, tick: u64) -> Option<u8> {
         match addr {
-            0xBE => Some(self.tcnt as u8),  // TCNT4 low
+            0xBE => {
+                // TCNT4 low: bring the count up to date and latch its high
+                // bits into TC4H, which software reads next.
+                self.update(tick, &mut []);
+                self.tc4h = (self.tcnt >> 8) as u8;
+                Some(self.tcnt as u8)
+            }
             0xBF => Some(self.tc4h),        // TC4H
             0xC0 => Some(self.tccr_a),      // TCCR4A
             0xC1 => Some(self.tccr_b),      // TCCR4B

@@ -1098,7 +1098,7 @@ impl Arduboy {
         }
         // Timer4 reads (ATmega32u4 only)
         if self.cpu_type == CpuType::Atmega32u4 {
-            if let Some(v) = self.timer4.read(addr) {
+            if let Some(v) = self.timer4.read(addr, self.cpu.tick) {
                 return v;
             }
         }
