@@ -10,6 +10,7 @@
 pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
     let mut max_addr = 0usize;
     let mut base_addr: u32 = 0;
+    let mut saw_record = false;
 
     for line in hex.lines() {
         let line = line.trim();
@@ -42,6 +43,7 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
             return Err(format!("Checksum error: sum={}", sum));
         }
 
+        saw_record = true;
         match record_type {
             0x00 => {
                 // Data record
@@ -88,6 +90,9 @@ pub fn parse_hex(hex: &str, flash: &mut [u8]) -> Result<usize, String> {
         }
     }
 
+    if !saw_record {
+        return Err("No Intel HEX records found".into());
+    }
     Ok(max_addr)
 }
 
