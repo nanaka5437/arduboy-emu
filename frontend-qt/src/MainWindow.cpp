@@ -190,13 +190,27 @@ void MainWindow::openRom() {
         openPath(path);
 }
 
-void MainWindow::openPath(const QString &path) {
-    if (m_core.isLoaded()) {
-        if (m_core.gifRecording())
-            m_core.gifStop();
-        if (m_core.eepromDirty())
-            m_core.saveEeprom();
+bool MainWindow::flushEeprom() {
+    while (m_core.isLoaded() && m_core.eepromDirty() && !m_core.saveEeprom()) {
+        const auto choice = QMessageBox::warning(
+            this, tr("EEPROM save failed"),
+            tr("Could not save the game's EEPROM:\n%1\n\n"
+               "Continuing without saving loses the unsaved progress.").arg(m_core.lastError()),
+            QMessageBox::Retry | QMessageBox::Discard | QMessageBox::Cancel,
+            QMessageBox::Retry);
+        if (choice == QMessageBox::Discard)
+            return true;
+        if (choice != QMessageBox::Retry)
+            return false;
     }
+    return true;
+}
+
+void MainWindow::openPath(const QString &path) {
+    if (!flushEeprom())
+        return;
+    if (m_core.isLoaded() && m_core.gifRecording())
+        m_core.gifStop();
     if (!m_core.loadFile(path)) {
         QMessageBox::warning(this, tr("Load failed"),
                              tr("Could not load %1:\n%2").arg(path, m_core.lastError()));
@@ -424,10 +438,12 @@ void MainWindow::dropEvent(QDropEvent *event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (!flushEeprom()) {
+        event->ignore();
+        return;
+    }
     if (m_core.isLoaded() && m_core.gifRecording())
         m_core.gifStop();
-    if (m_core.isLoaded() && m_core.eepromDirty())
-        m_core.saveEeprom();
     event->accept();
 }
 

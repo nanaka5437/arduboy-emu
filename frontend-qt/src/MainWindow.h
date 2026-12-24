@@ -67,6 +67,10 @@ private:
     EmulatorCore m_core;
     DisplayWidget *m_display = nullptr;
     AudioOutput *m_audio = nullptr;
+    // Save a dirty EEPROM. Returns false if that failed and the user chose to
+    // keep the running game.
+    bool flushEeprom();
+
     QTimer *m_timer = nullptr;
     FramePacer m_pacer;
     GamepadInput m_gamepad;
