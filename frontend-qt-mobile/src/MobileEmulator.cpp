@@ -122,6 +122,7 @@ void MobileEmulator::loadCopy(const QString &name, const QByteArray &rom) {
 }
 
 void MobileEmulator::loadPath(const QString &path) {
+    cancelDownload();
     saveEeprom();
     if (!m_core.loadFile(path)) {
         setStatus(QStringLiteral("Load failed: %1").arg(m_core.lastError()));
@@ -136,6 +137,16 @@ void MobileEmulator::loadPath(const QString &path) {
     update();
 }
 
+void MobileEmulator::cancelDownload() {
+    if (!m_downloadReply)
+        return;
+    // abort() may emit finished synchronously. Mark this reply stale first
+    // so the finished handler only schedules it for deletion.
+    QNetworkReply *reply = m_downloadReply;
+    m_downloadReply = nullptr;
+    reply->abort();
+}
+
 void MobileEmulator::loadRemoteRom(const QUrl &url) {
     QUrl downloadUrl = url;
     if (downloadUrl.scheme().compare(QStringLiteral("arduboy"), Qt::CaseInsensitive) == 0)
@@ -147,10 +158,7 @@ void MobileEmulator::loadRemoteRom(const QUrl &url) {
         return;
     }
 
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-    }
+    cancelDownload();
 
     setStatus(QStringLiteral("Downloading ROM…"));
     QNetworkRequest request(downloadUrl);
