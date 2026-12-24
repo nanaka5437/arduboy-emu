@@ -251,6 +251,7 @@ async function idbPut(store, key, val) {
     tx.objectStore(store).put(val, key);
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error);
   });
 }
 async function idbGet(store, key) {
@@ -319,7 +320,8 @@ async function loadRomNow(name, bytes) {
 
   // Restore this ROM's saved EEPROM, if any.
   try {
-    const saved = await idbGet('eeprom', romName);
+    // A failed write leaves a newer image in memory until the next retry.
+    const saved = unsavedEeprom.get(romName) ?? await idbGet('eeprom', romName);
     if (saved && saved.length) {
       const data = new Uint8Array(saved);
       await workerCall('loadEeprom', { data: data.buffer }, [data.buffer]);
