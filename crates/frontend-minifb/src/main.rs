@@ -411,6 +411,17 @@ fn save_eeprom(arduboy: &mut Arduboy, path: &str, debug: bool) -> Result<(), Str
     Ok(())
 }
 
+/// Save a dirty EEPROM before its machine is replaced. An error means the
+/// caller must keep the running game.
+fn save_before_load(arduboy: &mut Arduboy, path: &str, debug: bool) -> Result<(), String> {
+    save_eeprom(arduboy, path, debug).map_err(|e| {
+        format!(
+            "{} (keeping the current game; start with --no-save to play without saving)",
+            e
+        )
+    })
+}
+
 // ─── File Loading ───────────────────────────────────────────────────────────
 
 struct LoadedGame {
@@ -643,7 +654,7 @@ fn switch_game(
 ) -> Result<(String, String, String), String> {
     // Save current EEPROM before switching
     if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(arduboy, eep_path_old, debug)?;
+        save_before_load(arduboy, eep_path_old, debug)?;
     }
     let game = load_game_file(path, None, debug)?;
     let next = build_machine(&game, None, debug)?;
@@ -682,7 +693,7 @@ fn reload_game(
     debug: bool,
 ) -> Result<(), String> {
     if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(arduboy, eep_path, debug)?;
+        save_before_load(arduboy, eep_path, debug)?;
     }
     let game = load_game_file(path, fx_override, debug)?;
     let mut next = build_machine(&game, Some(arduboy.cpu_type), debug)?;
@@ -2595,8 +2606,10 @@ mod tests {
         a.eeprom_dirty = true;
         let game = dir.path("b.hex");
         let directory = dir.path("");
-        assert!(switch_game(&mut a, &game, &directory, false, false).is_err());
-        assert!(reload_game(&mut a, &game, None, &directory, false, false).is_err());
+        let err = switch_game(&mut a, &game, &directory, false, false).unwrap_err();
+        assert!(err.contains("--no-save"), "{err}");
+        let err = reload_game(&mut a, &game, None, &directory, false, false).unwrap_err();
+        assert!(err.contains("--no-save"), "{err}");
         assert_eq!(a.mem.eeprom[0], 0x42);
         assert!(a.eeprom_dirty);
         let dest = dir.path("a.eep");
