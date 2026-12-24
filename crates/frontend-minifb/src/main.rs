@@ -402,13 +402,11 @@ fn load_eeprom(arduboy: &mut Arduboy, path: &str, debug: bool) {
 
 fn save_eeprom(arduboy: &Arduboy, path: &str, debug: bool) {
     let data = arduboy.save_eeprom();
-    // Only save if not all 0xFF (default/empty)
-    if data.iter().any(|&b| b != 0xFF) {
-        if let Err(e) = fs::write(path, &data) {
-            eprintln!("EEPROM save error: {}: {}", path, e);
-        } else if debug {
-            eprintln!("EEPROM saved: {}", path);
-        }
+    // Callers check eeprom_dirty. An erase must replace the old file too.
+    if let Err(e) = fs::write(path, &data) {
+        eprintln!("EEPROM save error: {}: {}", path, e);
+    } else if debug {
+        eprintln!("EEPROM saved: {}", path);
     }
 }
 
@@ -2571,6 +2569,17 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn reload_persists_an_erased_eeprom() {
+        let dir = Dir::new("erase", &[("a.hex", GAME.as_bytes()), ("a.eep", &[0x42])]);
+        let mut a = Arduboy::new();
+        a.eeprom_dirty = true;
+        let path = dir.path("a.eep");
+        reload_game(&mut a, &dir.path("a.hex"), None, &path, false, false).unwrap();
+        assert_eq!(a.mem.eeprom[0], 0xFF);
+        assert_eq!(fs::read(path).unwrap(), a.save_eeprom());
     }
 
     #[test]
