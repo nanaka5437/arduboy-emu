@@ -400,14 +400,15 @@ fn load_eeprom(arduboy: &mut Arduboy, path: &str, debug: bool) {
     }
 }
 
-fn save_eeprom(arduboy: &Arduboy, path: &str, debug: bool) {
+fn save_eeprom(arduboy: &mut Arduboy, path: &str, debug: bool) -> Result<(), String> {
     let data = arduboy.save_eeprom();
     // Callers check eeprom_dirty. An erase must replace the old file too.
-    if let Err(e) = fs::write(path, &data) {
-        eprintln!("EEPROM save error: {}: {}", path, e);
-    } else if debug {
+    fs::write(path, &data).map_err(|e| format!("EEPROM save error: {}: {}", path, e))?;
+    if debug {
         eprintln!("EEPROM saved: {}", path);
     }
+    arduboy.eeprom_dirty = false;
+    Ok(())
 }
 
 // ─── File Loading ───────────────────────────────────────────────────────────
@@ -642,7 +643,7 @@ fn switch_game(
 ) -> Result<(String, String, String), String> {
     // Save current EEPROM before switching
     if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(arduboy, eep_path_old, debug);
+        save_eeprom(arduboy, eep_path_old, debug)?;
     }
     let game = load_game_file(path, None, debug)?;
     let next = build_machine(&game, None, debug)?;
@@ -681,7 +682,7 @@ fn reload_game(
     debug: bool,
 ) -> Result<(), String> {
     if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(arduboy, eep_path, debug);
+        save_eeprom(arduboy, eep_path, debug)?;
     }
     let game = load_game_file(path, fx_override, debug)?;
     let mut next = build_machine(&game, Some(arduboy.cpu_type), debug)?;
@@ -945,9 +946,11 @@ fn main() {
         eprintln!("{}", arduboy.profiler_report());
     }
 
-    // EEPROM: auto-save on exit
-    if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(&arduboy, &eep_path, debug);
+    // The GUI owns its current path, which may differ from the initial ROM.
+    if (gdb_port.is_some() || step_mode || headless) && !no_save && arduboy.eeprom_dirty {
+        if let Err(err) = save_eeprom(&mut arduboy, &eep_path, debug) {
+            eprintln!("{}", err);
+        }
     }
 }
 
@@ -1584,8 +1587,9 @@ fn run_gui(
         // EEPROM auto-save (every 10 seconds if dirty)
         if !no_save && arduboy.eeprom_dirty && last_eeprom_save.elapsed() >= Duration::from_secs(10)
         {
-            save_eeprom(arduboy, &eep_path, debug);
-            arduboy.eeprom_dirty = false;
+            if let Err(err) = save_eeprom(arduboy, &eep_path, debug) {
+                eprintln!("{}", err);
+            }
             last_eeprom_save = Instant::now();
         }
 
@@ -1915,8 +1919,9 @@ fn run_gui(
 
     // Final EEPROM save
     if !no_save && arduboy.eeprom_dirty {
-        save_eeprom(arduboy, &eep_path, debug);
-        arduboy.eeprom_dirty = false;
+        if let Err(err) = save_eeprom(arduboy, &eep_path, debug) {
+            eprintln!("{}", err);
+        }
     }
 
     if debug {
@@ -2580,6 +2585,23 @@ mod tests {
         reload_game(&mut a, &dir.path("a.hex"), None, &path, false, false).unwrap();
         assert_eq!(a.mem.eeprom[0], 0xFF);
         assert_eq!(fs::read(path).unwrap(), a.save_eeprom());
+    }
+
+    #[test]
+    fn failed_save_keeps_the_game_and_dirty_eeprom() {
+        let dir = Dir::new("save-error", &[("b.hex", GAME.as_bytes())]);
+        let mut a = Arduboy::new();
+        a.mem.eeprom[0] = 0x42;
+        a.eeprom_dirty = true;
+        let game = dir.path("b.hex");
+        let directory = dir.path("");
+        assert!(switch_game(&mut a, &game, &directory, false, false).is_err());
+        assert!(reload_game(&mut a, &game, None, &directory, false, false).is_err());
+        assert_eq!(a.mem.eeprom[0], 0x42);
+        assert!(a.eeprom_dirty);
+        let dest = dir.path("a.eep");
+        switch_game(&mut a, &game, &dest, false, false).unwrap();
+        assert_eq!(fs::read(dest).unwrap()[0], 0x42);
     }
 
     #[test]
