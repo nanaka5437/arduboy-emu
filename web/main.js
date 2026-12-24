@@ -266,9 +266,12 @@ async function idbGet(store, key) {
 // EEPROM images taken from the worker but not yet stored, by ROM name.
 const unsavedEeprom = new Map();
 
-async function persistEeprom() {
-  const targetRom = romName;
-  if (running && targetRom) {
+function persistEeprom() {
+  return flushEeprom(running ? romName : null);
+}
+
+async function flushEeprom(targetRom) {
+  if (targetRom) {
     const data = await workerCall('takeDirtyEeprom');
     if (data) unsavedEeprom.set(targetRom, data);
   }
@@ -295,13 +298,13 @@ function loadRomBytes(name, bytes) {
 }
 
 async function loadRomNow(name, bytes) {
-  await persistEeprom(); // flush the previous game's EEPROM first
-  // Hold the frame loop until the new game's EEPROM is in place. Otherwise it
-  // boots with a blank one, and that could be saved over the stored one.
+  // Stop queuing frames before taking the old EEPROM snapshot. Keep the
+  // loop stopped until the new game's EEPROM is in place.
   const wasRunning = running;
   running = false;
   let result;
   try {
+    await flushEeprom(wasRunning ? romName : null);
     result = await workerCall('loadFile', { name, data: bytes.buffer }, [bytes.buffer]);
   } catch (err) {
     running = wasRunning;
