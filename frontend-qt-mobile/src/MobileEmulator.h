@@ -49,7 +49,10 @@ private:
     void loadPath(const QString &path);
     // Store `rom` in the app's data directory and load it from there.
     void loadCopy(const QString &name, const QByteArray &rom);
-    void saveEeprom();
+    bool saveEeprom();
+    // Call before replacing the running game. Returns false if its EEPROM could
+    // not be saved; asking to load again then discards it.
+    bool prepareToLoad();
     void tick();
 
     EmulatorCore m_core;
@@ -58,6 +61,7 @@ private:
     QImage m_frontFrame;
     QNetworkAccessManager *m_network = nullptr;
     QNetworkReply *m_downloadReply = nullptr;
+    bool m_saveFailureShown = false;
     QString m_romCopyPath;
     QTimer *m_timer = nullptr;
     FramePacer m_pacer;

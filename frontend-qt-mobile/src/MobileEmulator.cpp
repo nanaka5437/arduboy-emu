@@ -53,9 +53,21 @@ MobileEmulator::~MobileEmulator() {
     saveEeprom();
 }
 
-void MobileEmulator::saveEeprom() {
-    if (m_core.isLoaded() && m_core.eepromDirty())
-        m_core.saveEeprom();
+bool MobileEmulator::saveEeprom() {
+    if (m_core.isLoaded() && m_core.eepromDirty() && !m_core.saveEeprom())
+        return false;
+    m_saveFailureShown = false; // warn again about the next failure
+    return true;
+}
+
+bool MobileEmulator::prepareToLoad() {
+    // A download finishing later must not count as asking a second time.
+    cancelDownload();
+    if (saveEeprom() || m_saveFailureShown)
+        return true;
+    m_saveFailureShown = true;
+    setStatus(QStringLiteral("Unable to save the EEPROM. Open the ROM again to discard it."));
+    return false;
 }
 
 void MobileEmulator::paint(QPainter *painter) {
@@ -100,6 +112,9 @@ void MobileEmulator::loadRom(const QUrl &url) {
 }
 
 void MobileEmulator::loadCopy(const QString &name, const QByteArray &rom) {
+    // Checked before the running game's own copy may be replaced or removed.
+    if (!prepareToLoad())
+        return;
     // The EEPROM file is stored beside the copy, so this must be neither a cache
     // directory nor a name that changes from one load to the next.
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
@@ -122,8 +137,9 @@ void MobileEmulator::loadCopy(const QString &name, const QByteArray &rom) {
 }
 
 void MobileEmulator::loadPath(const QString &path) {
-    cancelDownload();
-    saveEeprom();
+    if (!prepareToLoad())
+        return;
+    m_saveFailureShown = false;
     if (!m_core.loadFile(path)) {
         setStatus(QStringLiteral("Load failed: %1").arg(m_core.lastError()));
         return;
