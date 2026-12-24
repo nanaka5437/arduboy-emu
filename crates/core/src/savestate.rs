@@ -112,6 +112,9 @@ pub struct SpiState {
     pub spi2x: bool,
     pub spie: bool,
     pub spe: bool,
+    // Stored after the display extension to keep the v1 layout intact.
+    #[serde(skip)]
+    pub spsr_read: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -254,6 +257,9 @@ pub fn save_to_bytes(state: &SaveState, cpu_type_byte: u8) -> Result<Vec<u8>, St
     if let Some(ext) = &state.display_ext {
         bincode::serialize_into(&mut payload, ext)
             .map_err(|e| format!("Serialize error: {}", e))?;
+        if state.spi.spsr_read {
+            payload.push(1);
+        }
     }
 
     let compressed = miniz_oxide::deflate::compress_to_vec(&payload, 6);
@@ -299,8 +305,12 @@ pub fn load_from_bytes(data: &[u8], expected_cpu_type: u8) -> Result<SaveState, 
     let mut state: SaveState =
         bincode::deserialize_from(&mut rest).map_err(|e| format!("Deserialize error: {}", e))?;
     if !rest.is_empty() {
-        state.display_ext =
-            Some(bincode::deserialize(rest).map_err(|e| format!("Deserialize error: {}", e))?);
+        state.display_ext = Some(
+            bincode::deserialize_from(&mut rest)
+                .map_err(|e| format!("Deserialize error: {}", e))?,
+        );
+        // Older states end immediately after the display extension.
+        state.spi.spsr_read = rest.first() == Some(&1);
     }
     Ok(state)
 }

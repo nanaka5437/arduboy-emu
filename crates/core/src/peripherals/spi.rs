@@ -96,6 +96,7 @@ impl Spi {
             spi2x: self.spi2x,
             spie: self.spie,
             spe: self.spe,
+            spsr_read: self.spsr_read,
         }
     }
 
@@ -106,5 +107,6 @@ impl Spi {
         self.spi2x = s.spi2x;
         self.spie = s.spie;
         self.spe = s.spe;
+        self.spsr_read = s.spsr_read;
     }
 }
