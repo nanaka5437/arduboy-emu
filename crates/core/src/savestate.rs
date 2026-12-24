@@ -15,7 +15,7 @@
 //! | CPU type         |  u8 (0 = ATmega32u4, 1 = ATmega328P)
 //! +------------------+
 //! | Compressed data  |  deflate-compressed bincode payload: SaveState, then
-//! |                  |  optionally Ssd1306Ext
+//! |                  |  optionally Ssd1306Ext and the SPI status latch (u8)
 //! +------------------+
 //! ```
 
@@ -257,9 +257,8 @@ pub fn save_to_bytes(state: &SaveState, cpu_type_byte: u8) -> Result<Vec<u8>, St
     if let Some(ext) = &state.display_ext {
         bincode::serialize_into(&mut payload, ext)
             .map_err(|e| format!("Serialize error: {}", e))?;
-        if state.spi.spsr_read {
-            payload.push(1);
-        }
+        // Always present, so that anything appended later has a fixed position.
+        payload.push(state.spi.spsr_read as u8);
     }
 
     let compressed = miniz_oxide::deflate::compress_to_vec(&payload, 6);
@@ -309,7 +308,7 @@ pub fn load_from_bytes(data: &[u8], expected_cpu_type: u8) -> Result<SaveState, 
             bincode::deserialize_from(&mut rest)
                 .map_err(|e| format!("Deserialize error: {}", e))?,
         );
-        // Older states end immediately after the display extension.
+        // Older states may end immediately after the display extension.
         state.spi.spsr_read = rest.first() == Some(&1);
     }
     Ok(state)
